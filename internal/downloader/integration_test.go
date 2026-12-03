@@ -1152,3 +1152,101 @@ func TestIntegration_RenameFailureIsNotRecorded(t *testing.T) {
 		}
 	}
 }
+
+// cancelOnCover cancels the run as the cover is requested: a Ctrl+C at a
+// moment when nothing that follows reports an error.
+type cancelOnCover struct {
+	base   http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (c cancelOnCover) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/img/cover.jpg" {
+		c.cancel()
+	}
+	return c.base.RoundTrip(r)
+}
+
+// A failed cover is only a warning, so a Ctrl+C during it let the run carry
+// on to its progress bars — and mpb panics when a bar is added to a container
+// whose context is done.
+func TestIntegration_CancelWhileFetchingTheCover(t *testing.T) {
+	cases := []struct {
+		name string
+		run  func(context.Context, *Downloader) error
+	}{
+		{"album", func(ctx context.Context, d *Downloader) error { return d.downloadAlbum(ctx, "alb1", d.Opts.Directory) }},
+		{"track", func(ctx context.Context, d *Downloader) error {
+			return d.downloadTrackByID(ctx, "101", d.Opts.Directory)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, threeTracks())
+			for range 20 { // which side of mpb's select wins is random
+				d, _ := newTestDownloader(t, q, nil)
+				ctx, cancel := context.WithCancel(context.Background())
+				d.httpClient.Transport = cancelOnCover{d.httpClient.Transport, cancel}
+				captureStdout(t, func() { c.run(ctx, d) }) //nolint:errcheck // it must return, not panic
+				cancel()
+			}
+			if got := q.fileHits.Load(); got != 0 {
+				t.Errorf("%d audio files were downloaded after the cancel", got)
+			}
+		})
+	}
+}
+
+// One at a time, the second mention of a track found the first on disk. In
+// the pool both were prepared before either finished, and the track was
+// downloaded once per mention — two CSV rows that search to the same track
+// are enough.
+func TestIntegration_RepeatedTrackIsFetchedOnce(t *testing.T) {
+	cases := []struct {
+		name  string
+		dry   bool
+		links int // track/getFileUrl calls: one per different track
+		run   func(*testing.T, *Downloader)
+	}{
+		{"playlist", false, 2, func(t *testing.T, d *Downloader) {
+			if err := d.downloadPlaylist(context.Background(), playlistOf(101, 101, 102, 101)); err != nil {
+				t.Errorf("downloadPlaylist: %v", err)
+			}
+		}},
+		// Song 3 has no link: both of its rows failed, and both are reported.
+		{"csv", false, 3, func(t *testing.T, d *Downloader) {
+			body := "Track name,Artist name\nSong 1,A\nSong 1,A\nSong 2,A\nSong 3,A\nSong 3,A\nSong 1,A\n"
+			failed, err := d.DownloadCSV(context.Background(), writeCSV(t, body), "")
+			if err != nil || failed != 2 {
+				t.Errorf("DownloadCSV = %d, %v; want 2 (the two rows of the track without a link), nil", failed, err)
+			}
+		}},
+		// The same track twice is not two tracks with one name.
+		{"dry run", true, 2, func(t *testing.T, d *Downloader) {
+			d.downloadPlaylist(context.Background(), playlistOf(101, 101, 102)) //nolint:errcheck
+			d.finishDryRun()
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, benchTracks(3))
+			q.noFileURLFor[103] = true
+			q.audioPad, q.audioRate = 64<<10, 512<<10 // 1/8 s per track, so the mentions overlap
+			d, _ := newTestDownloader(t, q, func(o *Options) { o.NoM3U, o.QualityFallback, o.DryRun = true, false, c.dry })
+			out := captureStdout(t, func() { c.run(t, d) })
+
+			if c.dry {
+				if !strings.Contains(out, "2 to download") || !strings.Contains(out, "0 name clashes") {
+					t.Errorf("want 2 to download and no clash:\n%s", out)
+				}
+				return
+			}
+			if got := q.fileHits.Load(); got != 2 {
+				t.Errorf("%d audio downloads for 2 different tracks", got)
+			}
+			if got := q.count("/track/getFileUrl"); got != c.links {
+				t.Errorf("%d links asked for, want %d: one per different track", got, c.links)
+			}
+		})
+	}
+}

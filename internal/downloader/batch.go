@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -47,6 +48,13 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 	}
 	ready := make(chan readyTrack, workers)
 
+	// A track listed twice is fetched once. One at a time, the second found
+	// the first already on disk; in the pool both were prepared before either
+	// had finished, and the same track was downloaded once per mention. first
+	// and repeats belong to the resolver until it closes ready.
+	first := map[string]int{} // track id → the entry that fetches it
+	repeats := map[int]int{}  // entry → the earlier entry with the same track
+
 	// Each entry's result is written by exactly one goroutine — the resolver
 	// or the worker it handed the entry to — and read after both are done.
 	go func() {
@@ -67,6 +75,12 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 				results[i] = batchResult{lookupError, err}
 				continue
 			}
+			if j, seen := first[id]; seen {
+				repeats[i] = j
+				fmt.Fprintf(d.termOut(), "\033[90mTrack %s is listed more than once, fetching it once\033[0m\n", id)
+				continue
+			}
+			first[id] = i
 			t, err := d.prepareTrack(ctx, id, baseDir, i+1)
 			if ctx.Err() != nil {
 				return // stopping is not a failure to report
@@ -108,6 +122,10 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 	wg.Wait()
 	if p != nil {
 		p.Wait()
+	}
+	// A repeat ends as its track did: fetched, failed, or never reached.
+	for i, j := range repeats {
+		results[i] = results[j]
 	}
 	return results
 }

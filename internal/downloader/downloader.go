@@ -146,8 +146,11 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 		})
 		return h
 	}
-	return p.New(0,
-		mpb.BarStyle().Lbound("╢").Filler("█").Tip("█").Padding("░").Rbound("╟"),
+	// Add, not New: New panics once the container is done, and it is done as
+	// soon as ctx is cancelled. A Ctrl+C while the cover was downloading —
+	// which is not an error here — crashed the program on the first bar.
+	bar, err := p.Add(0,
+		mpb.BarStyle().Lbound("╢").Filler("█").Tip("█").Padding("░").Rbound("╟").Build(),
 		mpb.BarPriority(priority),
 		mpb.PrependDecorators(decor.Name(barLabel(trackNum, title))),
 		mpb.AppendDecorators(
@@ -156,7 +159,21 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 			decor.OnComplete(decor.Name(""), " \033[32m✓\033[0m"),
 		),
 	)
+	if err != nil {
+		return nopBar{}
+	}
+	return bar
 }
+
+// nopBar is the bar of a track when the container no longer takes any: the
+// run is stopping, and nothing is drawn any more.
+type nopBar struct{}
+
+func (nopBar) SetTotal(int64, bool)                  {}
+func (nopBar) IncrBy(int)                            {}
+func (nopBar) SetCurrent(int64)                      {}
+func (nopBar) ProxyReader(r io.Reader) io.ReadCloser { return io.NopCloser(r) }
+func (nopBar) Abort(bool)                            {}
 
 // announceAlbum shows the album header — a stdout line, or the TUI header.
 func (d *Downloader) announceAlbum(title, artist, format string, tracks int) {

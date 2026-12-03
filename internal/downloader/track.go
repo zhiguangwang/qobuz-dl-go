@@ -103,20 +103,28 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 
 	trackFmt := cleanFormatStr(d.termOut(), d.Opts.TrackFormat, fileFormat)
 
+	// Skip only if recorded in the DB AND the file is still on disk. Done
+	// here (after trackDir + trackFmt are known) so the on-disk probe hits
+	// the exact path downloadAndTag will write. Before the dry-run branch: a
+	// track skipped here fetches no cover either, so the plan must not list one.
+	if finalPath, err := finalTrackPath(trackDir, meta, meta, trackFmt, isMP3); err == nil {
+		if d.alreadyHave(trackID, finalPath) {
+			if d.Opts.DryRun {
+				d.plan.claim(finalPath, trackID)
+				d.plan.count(func(p *dryPlan) *int { return &p.onDisk })
+				d.dryf("track     %s", describeTrack(meta, nil, false))
+				d.dryf("  skip    %s (already downloaded)", finalPath)
+				return nil, nil
+			}
+			fmt.Fprintf(d.termOut(), "\033[90mTrack %s already downloaded, skipping\033[0m\n", trackID)
+			return nil, nil
+		}
+	}
+
 	if d.Opts.DryRun {
 		d.downloadCover(ctx, nestedStr(meta, "album", "image", "large"), trackDir)
 		d.planTrack(trackDir, trackURL, meta, meta, true, trackFmt)
 		return nil, nil
-	}
-
-	// Skip only if recorded in the DB AND the file is still on disk. Done
-	// here (after trackDir + trackFmt are known) so the on-disk probe hits
-	// the exact path downloadAndTag will write.
-	if finalPath, err := finalTrackPath(trackDir, meta, meta, trackFmt, isMP3); err == nil {
-		if d.alreadyHave(trackID, finalPath) {
-			fmt.Fprintf(d.termOut(), "\033[90mTrack %s already downloaded, skipping\033[0m\n", trackID)
-			return nil, nil
-		}
 	}
 
 	// Before the download, not alongside it: the tagger reads it to embed.

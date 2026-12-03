@@ -195,3 +195,36 @@ func TestIntegration_DryRunReports(t *testing.T) {
 		})
 	}
 }
+
+// A loose track already downloaded is skipped before its cover is looked at,
+// so the plan must not announce a cover the run will not fetch.
+func TestIntegration_DryRunSkipsWhatALooseTrackSkips(t *testing.T) {
+	q := newFakeQobuz(t, threeTracks())
+	root := t.TempDir()
+	db := filepath.Join(t.TempDir(), "downloads.db")
+	run := func(dry bool) (string, []string) {
+		d, _ := newTestDownloader(t, q, func(o *Options) { o.Directory, o.NoDB, o.DBPath, o.DryRun = root, false, db, dry })
+		out := captureStdout(t, func() {
+			d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/track/102"}) //nolint:errcheck
+		})
+		return out, relFiles(t, root)
+	}
+
+	_, files := run(false)
+	if len(files) != 2 {
+		t.Fatalf("first run wrote %v, want the track and its cover", files)
+	}
+	if err := os.Remove(filepath.Join(root, "Test Artist - Test Album", coverFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _ := run(true)
+	planned := plannedFiles(t, out, root)
+	_, files = run(false)
+	if len(files) != 1 {
+		t.Fatalf("the real run wrote %v: this test assumes it leaves the cover alone", files)
+	}
+	if len(planned) != 0 || !strings.Contains(out, "0 to download, 1 already there") {
+		t.Errorf("the dry run plans %v for a run that writes nothing:\n%s", planned, out)
+	}
+}
