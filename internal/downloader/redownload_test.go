@@ -30,6 +30,23 @@ func TestFinalTrackPath(t *testing.T) {
 		}
 	})
 
+	t.Run("work goes in front of the title", func(t *testing.T) {
+		dir := t.TempDir()
+		meta := map[string]interface{}{
+			"track_number": float64(1),
+			"title":        "Overture",
+			"work":         "Il Barbiere di Siviglia",
+		}
+		got, err := finalTrackPath(dir, meta, albumMeta, "{tracknumber}. {tracktitle}", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(dir, "01. Il Barbiere di Siviglia - Overture") + ".flac"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
 	t.Run("MP3 extension when isMP3", func(t *testing.T) {
 		dir := t.TempDir()
 		got, err := finalTrackPath(dir, trackMeta, albumMeta, "{tracknumber} - {tracktitle}", true)

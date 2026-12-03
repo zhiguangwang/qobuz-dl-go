@@ -56,11 +56,22 @@ func makeM3U(w io.Writer, dir string) {
 	fmt.Fprintf(w, "\033[32mM3U playlist saved: %s\033[0m\n", plName)
 }
 
+// getTitle is the title a track or album is shown, tagged and named with: the
+// version goes behind it in parentheses, and a track that belongs to a work
+// gets the work in front ("Il Barbiere di Siviglia - Overture"). Classical
+// albums name their tracks after the movement alone, so a disc of overtures
+// is otherwise eight tracks called "Overture". Either part is left out when
+// the title already carries it.
 func getTitle(item map[string]interface{}) string {
 	title, _ := item["title"].(string)
 	version, _ := item["version"].(string)
 	if version != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(version)) {
 		title = fmt.Sprintf("%s (%s)", title, version)
+	}
+	work, _ := item["work"].(string)
+	work = strings.TrimSpace(work)
+	if work != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(work)) {
+		title = work + " - " + title
 	}
 	return title
 }

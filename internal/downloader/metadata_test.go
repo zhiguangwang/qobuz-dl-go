@@ -479,17 +479,25 @@ func TestTruncateStr(t *testing.T) {
 
 func TestGetTitle(t *testing.T) {
 	tests := []struct {
+		name string
 		item map[string]interface{}
 		want string
 	}{
-		{map[string]interface{}{"title": "Song"}, "Song"},
-		{map[string]interface{}{"title": "Song", "version": "Live"}, "Song (Live)"},
-		{map[string]interface{}{"title": "Song (Live)", "version": "Live"}, "Song (Live)"},
+		{"no work", map[string]interface{}{"title": "Song"}, "Song"},
+		{"version", map[string]interface{}{"title": "Song", "version": "Live"}, "Song (Live)"},
+		{"title already has the version", map[string]interface{}{"title": "Song (Live)", "version": "Live"}, "Song (Live)"},
+		{"null work", map[string]interface{}{"title": "Song", "work": nil}, "Song"},
+		{"blank work", map[string]interface{}{"title": "Song", "work": "  "}, "Song"},
+		{"work goes in front", map[string]interface{}{"title": "Overture", "work": "Il Barbiere di Siviglia"}, "Il Barbiere di Siviglia - Overture"},
+		{"version stays on the title", map[string]interface{}{"title": "Ouvertüre", "version": "Live", "work": "Die Zauberflöte"}, "Die Zauberflöte - Ouvertüre (Live)"},
+		{"title already names the work", map[string]interface{}{"title": "Die ZAUBERFLÖTE: Ouvertüre", "work": "Die Zauberflöte"}, "Die ZAUBERFLÖTE: Ouvertüre"},
 	}
 	for _, tt := range tests {
-		if got := getTitle(tt.item); got != tt.want {
-			t.Errorf("getTitle(%v) = %q, want %q", tt.item, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			if got := getTitle(tt.item); got != tt.want {
+				t.Errorf("getTitle(%v) = %q, want %q", tt.item, got, tt.want)
+			}
+		})
 	}
 }
 

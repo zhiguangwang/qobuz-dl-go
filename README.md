@@ -506,6 +506,11 @@ In `folder_format`: `{artist}` `{album}` `{year}` `{bit_depth}`
 In `track_format`: `{tracknumber}` `{tracktitle}` `{artist}` `{albumartist}`
 `{bit_depth}` `{sampling_rate}` `{version}`
 
+When Qobuz says a track belongs to a larger work, as on classical albums,
+`{tracktitle}` puts the work first: `01. Il Barbiere di Siviglia - Overture.flac`
+rather than `01. Overture.flac`. The title tag written into the file gets the
+same name.
+
 A `track_format` must contain `{tracknumber}` or `{tracktitle}` — without one
 every track of an album would resolve to the same filename. Anything outside
 these lists is rejected at startup, naming the offending placeholder.
