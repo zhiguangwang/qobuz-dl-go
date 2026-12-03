@@ -59,6 +59,7 @@ type cliFlags struct {
 	TrackFormat  string
 	SmartDiscog  bool
 	TUI          bool
+	DryRun       bool
 }
 
 func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
@@ -77,10 +78,16 @@ func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
 	fs.StringVar(&f.TrackFormat, "track-format", "", "")
 	fs.BoolVar(&f.SmartDiscog, "smart-discog", false, "")
 	fs.BoolVar(&f.TUI, "tui", false, "")
+	fs.BoolVar(&f.DryRun, "dry-run", false, "")
+	fs.BoolVar(&f.DryRun, "dryrun", false, "")
 	return f
 }
 
 func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, error) {
+	// The plan is printed line by line, and the TUI discards what is printed.
+	if f.DryRun && f.TUI {
+		return nil, errors.New("--dry-run prints its plan to the terminal and cannot be combined with --tui")
+	}
 	cfg, err := loadOrInitConfig(ctx, false)
 	if err != nil {
 		return nil, err
@@ -94,7 +101,11 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 	if dir == "" {
 		dir = defaultDownloadDir
 	}
-	resolvedDir, err := config.ResolveDir(dir, true)
+	resolve := func(dir string) (string, error) { return config.ResolveDir(dir, true) }
+	if f.DryRun { // a dry run does not create it
+		resolve = config.ExpandDir
+	}
+	resolvedDir, err := resolve(dir)
 	if err != nil {
 		return nil, fmt.Errorf("download directory: %w", err)
 	}
@@ -157,6 +168,7 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		NoDB:            f.NoDB || cfg.NoDatabase,
 		DBPath:          cfg.DBPath,
 		Workers:         workers,
+		DryRun:          f.DryRun,
 	}
 	return downloader.New(client, opts)
 }

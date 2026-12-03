@@ -79,6 +79,7 @@ Options:
   --no-db            Bypass downloads database
   --workers N        Concurrent track downloads per album (overrides 'workers' in config.ini; default 3)
   --tui              Full-screen download UI (dl/lucky/csv)
+  --dry-run          Download nothing: print the folders, files and tags a run would write
   --folder-format    Folder naming format string
   --track-format     Track naming format string
   --smart-discog     Smart discography filter

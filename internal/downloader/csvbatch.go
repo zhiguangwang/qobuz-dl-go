@@ -189,8 +189,15 @@ func (d *Downloader) DownloadCSV(ctx context.Context, csvPath, failedPath string
 		fmt.Fprintf(d.termOut(), "\033[33m\nInterrupted after %d/%d rows.\033[0m\n", reached, total)
 	}
 
-	printBatchSummary(d.termOut(), total, downloaded, failures)
+	printBatchSummary(d.termOut(), total, downloaded, failures, d.Opts.DryRun)
+	defer d.finishDryRun()
 
+	if d.Opts.DryRun {
+		if failedPath != "" && len(failures) > 0 {
+			d.dryf("write     %s (the %d rows that failed)", failedPath, len(failures))
+		}
+		return len(failures), nil
+	}
 	if failedPath != "" && len(failures) > 0 {
 		if err := writeFailedCSV(failedPath, failures); err != nil {
 			return len(failures), fmt.Errorf("could not write failed report: %w", err)
@@ -200,7 +207,13 @@ func (d *Downloader) DownloadCSV(ctx context.Context, csvPath, failedPath string
 	return len(failures), nil
 }
 
-func printBatchSummary(w io.Writer, total, downloaded int, failures []failedEntry) {
+// In a dry run nothing was downloaded: "downloaded" counts the rows that
+// resolved to a track, whether it would be fetched or is already there.
+func printBatchSummary(w io.Writer, total, downloaded int, failures []failedEntry, dryRun bool) {
+	label := "Downloaded:     "
+	if dryRun {
+		label = "Resolved:       "
+	}
 	notFound, errCount := 0, 0
 	for _, f := range failures {
 		if f.Reason == reasonNotFound {
@@ -211,7 +224,7 @@ func printBatchSummary(w io.Writer, total, downloaded int, failures []failedEntr
 	}
 	fmt.Fprintf(w, "\n\033[1m=== CSV Batch Summary ===\033[0m\n")
 	fmt.Fprintf(w, "  Total processed: %d\n", total)
-	fmt.Fprintf(w, "  Downloaded:      \033[32m%d\033[0m\n", downloaded)
+	fmt.Fprintf(w, "  %s \033[32m%d\033[0m\n", label, downloaded)
 	fmt.Fprintf(w, "  Not found:       \033[33m%d\033[0m\n", notFound)
 	fmt.Fprintf(w, "  Errors:          \033[31m%d\033[0m\n", errCount)
 }

@@ -72,7 +72,7 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	if err != nil {
 		return fmt.Errorf("resolve album directory: %w", err)
 	}
-	if err := os.MkdirAll(albumDir, 0755); err != nil {
+	if err := d.makeDir(albumDir); err != nil {
 		return fmt.Errorf("create album directory %q: %w", albumDir, err)
 	}
 
@@ -89,6 +89,11 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	// until the file URL comes back, and downloadAndTag reads it from there. A
 	// wrong guess here costs one extra track/getFileUrl, never a bad file.
 	isMP3 := d.Opts.Quality == 5
+
+	if d.Opts.DryRun {
+		d.planAlbumTracks(ctx, rawItems, albumDir, isMultiDisc, meta, trackFmt, asked)
+		return nil
+	}
 
 	p := d.newProgress(ctx)
 	restore := d.withBars(p)
@@ -161,6 +166,18 @@ func detectMultiDisc(rawItems []interface{}) bool {
 	return len(mediaNumbers) > 1
 }
 
+// discDir is the directory a track of the album goes in: albumDir, or its
+// "Disc N" subfolder when the album has more than one disc.
+func discDir(albumDir string, track map[string]interface{}, isMultiDisc bool) string {
+	if !isMultiDisc {
+		return albumDir
+	}
+	// Checked like detectMultiDisc does: an unchecked assertion crashed the
+	// program on a track missing media_number.
+	mn, _ := track["media_number"].(float64)
+	return filepath.Join(albumDir, fmt.Sprintf("Disc %d", max(1, int(mn))))
+}
+
 // collectTrackJobs is Phase 1 of an album download, and touches no network:
 // it works out each track's path, drops the ones already downloaded, and
 // registers a progress bar on p for the rest, in album order.
@@ -180,13 +197,7 @@ func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, a
 		// Compute the disc-aware directory before the skip check so the
 		// existence probe looks at the exact path downloadAndTag will write.
 		// resolveLinks creates it, once the track is known to download.
-		trackDir := albumDir
-		if isMultiDisc {
-			// Checked like detectMultiDisc does: an unchecked assertion
-			// crashed the program on a track missing media_number.
-			mn, _ := track["media_number"].(float64)
-			trackDir = filepath.Join(albumDir, fmt.Sprintf("Disc %d", max(1, int(mn))))
-		}
+		trackDir := discDir(albumDir, track, isMultiDisc)
 
 		if finalPath, err := finalTrackPath(trackDir, track, albumMeta, trackFmt, isMP3); err == nil {
 			if d.alreadyHave(trackID, finalPath) {

@@ -52,6 +52,9 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 	// can look at the exact output path; see the alreadyHave call below.
 	trackURL, err := d.fileURL(ctx, trackID)
 	if err != nil {
+		if d.Opts.DryRun {
+			d.plan.count(func(p *dryPlan) *int { return &p.unavailable })
+		}
 		return nil, fmt.Errorf("get track URL: %w", err)
 	}
 
@@ -94,11 +97,17 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 	if err != nil {
 		return nil, fmt.Errorf("resolve track directory: %w", err)
 	}
-	if err := os.MkdirAll(trackDir, 0755); err != nil {
+	if err := d.makeDir(trackDir); err != nil {
 		return nil, fmt.Errorf("create track directory %q: %w", trackDir, err)
 	}
 
 	trackFmt := cleanFormatStr(d.termOut(), d.Opts.TrackFormat, fileFormat)
+
+	if d.Opts.DryRun {
+		d.downloadCover(ctx, nestedStr(meta, "album", "image", "large"), trackDir)
+		d.planTrack(trackDir, trackURL, meta, meta, true, trackFmt)
+		return nil, nil
+	}
 
 	// Skip only if recorded in the DB AND the file is still on disk. Done
 	// here (after trackDir + trackFmt are known) so the on-disk probe hits

@@ -16,6 +16,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl --reset                     # config with user_id + token pasted by hand
 ./qobuz-dl dl <URL>                    # download by URL
 ./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
+./qobuz-dl --dry-run dl <URL>          # print what would be written, download nothing
 ./qobuz-dl fun                         # interactive REPL
 ./qobuz-dl tui                         # the whole program in full screen
 ./qobuz-dl lyrics [path]               # .lrc files for an existing library
@@ -46,6 +47,7 @@ internal/downloader/
   interactive.go     REPL for fun
   oauth.go           OAuth flow
   db.go              DB of downloaded tracks (one id per line)
+  dryrun.go          --dry-run: dryPlan, makeDir, planTrack, planExtra, finishDryRun
   helpers.go         M3U, sanitize, safeJoin, validateFormats, limitNameBytes
 internal/lyrics/     FLAC/MP3 tag reading + LRCLIB client + orchestrator
 internal/ui/         bubbletea TUI
@@ -207,6 +209,26 @@ Symptom: lists 12, downloads 1, no error. Therefore:
 - `TestREADMEPlaceholderParity`: the placeholders in the README and those in
   `expandPlaceholders` must match in both directions. The README once advertised `{genre}`
   and `{composer}` when they did not exist.
+
+### Dry run (`--dry-run`)
+
+`Options.DryRun` makes every lookup the real run makes (metadata and `track/getFileUrl`,
+which is what decides format, folder and extension) and prints the plan as `[dry-run]`
+lines instead of downloading. **It writes nothing**: no audio, no extras, no folders, not
+the download directory, not the DB.
+
+- The branches sit where the real run touches the disk or starts downloading: `makeDir`
+  (use it instead of `os.MkdirAll` for anything a download creates), `downloadExtra`,
+  `downloadAlbum` and `prepareTrack`. **A new file the run writes needs its own branch**,
+  or the dry run writes it.
+- Names come from the same code as the real run (`finalTrackPath`, `discDir`, the tag
+  builders). `TestIntegration_DryRunPlanIsWhatARunWrites` runs dry, then for real, and
+  compares the announced files with the ones on disk: extend its table for a new flow.
+- Since nothing reaches the disk, `dryPlan` remembers what was announced; that is also
+  what reports two tracks resolving to one name (issue #23) as a `clash`.
+- No bars (`newProgress` returns `nil`), so the plan goes straight to stdout. It cannot
+  be combined with `--tui` or the `tui` command: the TUI discards what is printed.
+- The summary is printed by `finishDryRun`, called from `DownloadURLs` and `DownloadCSV`.
 
 ### Download directory
 

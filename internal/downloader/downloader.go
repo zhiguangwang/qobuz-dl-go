@@ -54,6 +54,9 @@ type Options struct {
 	NoDB            bool
 	DBPath          string
 	Workers         int // concurrent track downloads per album (0 = default 3)
+	// DryRun looks everything up and prints what would be written, without
+	// downloading audio or extras and without touching the disk. See dryrun.go.
+	DryRun bool
 }
 
 // ProgressBar is the per-track progress sink. *mpb.Bar satisfies it natively;
@@ -82,6 +85,8 @@ type Downloader struct {
 	// tui is the bubbletea program when the TUI is driving the display.
 	// Non-nil means bubbletea owns the screen and mpb is never created.
 	tui *tea.Program
+
+	plan dryPlan // what a dry run has announced so far
 }
 
 // SetUI routes progress to the bubbletea program p instead of mpb. It must be
@@ -120,7 +125,8 @@ func (d *Downloader) withBars(p *mpb.Progress) func() {
 // TUI is active — bubbletea and mpb both drive the cursor, so only one of them
 // may ever be rendering.
 func (d *Downloader) newProgress(ctx context.Context) *mpb.Progress {
-	if d.tui != nil {
+	// A dry run draws no bars, and its plan should reach stdout as it is made.
+	if d.tui != nil || d.Opts.DryRun {
 		return nil
 	}
 	return mpb.NewWithContext(ctx, mpb.WithRefreshRate(150*time.Millisecond))
@@ -177,7 +183,7 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 	if err := validateFormats(opts.FolderFormat, opts.TrackFormat); err != nil {
 		return nil, err
 	}
-	if opts.Directory != "" {
+	if opts.Directory != "" && !opts.DryRun {
 		if err := os.MkdirAll(opts.Directory, 0755); err != nil {
 			return nil, fmt.Errorf("create download directory %q: %w", opts.Directory, err)
 		}
@@ -238,6 +244,13 @@ func (d *Downloader) HandleURL(ctx context.Context, rawURL string) error {
 // it goes. They also come back joined, because the TUI discards what is printed.
 // The user stopping the run is not a failure.
 func (d *Downloader) DownloadURLs(ctx context.Context, urls []string) error {
+	err := d.downloadURLs(ctx, urls)
+	d.finishDryRun()
+	return err
+}
+
+// downloadURLs is DownloadURLs for one list; a list file nests another.
+func (d *Downloader) downloadURLs(ctx context.Context, urls []string) error {
 	var errs []error
 	for _, u := range urls {
 		if isLocalFile(u) {
@@ -270,7 +283,7 @@ func (d *Downloader) downloadFromFile(ctx context.Context, path string) error {
 		}
 	}
 	fmt.Fprintf(d.termOut(), "\033[33mDownloading %d URLs from %s\033[0m\n", len(urls), path)
-	return d.DownloadURLs(ctx, urls)
+	return d.downloadURLs(ctx, urls)
 }
 
 // reQobuzURL matches Qobuz URLs in multiple formats:

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -105,7 +104,7 @@ func (d *Downloader) downloadAlbumCollection(ctx context.Context, pages []map[st
 	ids := collectionIDs(pages, itemKey, filter)
 
 	dir := filepath.Join(d.Opts.Directory, sanitize(name))
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := d.makeDir(dir); err != nil {
 		return fmt.Errorf("create %s directory %q: %w", kind, dir, err)
 	}
 	fmt.Fprintf(d.termOut(), "\033[33mDownloading %s: %s (%d albums)\033[0m\n", kind, name, len(ids))
@@ -125,7 +124,7 @@ func (d *Downloader) downloadPlaylist(ctx context.Context, pages []map[string]in
 	}
 	name, _ := pages[0]["name"].(string)
 	dir := filepath.Join(d.Opts.Directory, sanitize(name))
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := d.makeDir(dir); err != nil {
 		return fmt.Errorf("create playlist directory %q: %w", dir, err)
 	}
 
@@ -141,7 +140,11 @@ func (d *Downloader) downloadPlaylist(ctx context.Context, pages []map[string]in
 		}
 	}
 
-	if !d.Opts.NoM3U {
+	switch {
+	case d.Opts.NoM3U:
+	case d.Opts.DryRun:
+		d.planM3U(dir)
+	default:
 		makeM3U(d.termOut(), dir)
 	}
 	return errors.Join(errs...)

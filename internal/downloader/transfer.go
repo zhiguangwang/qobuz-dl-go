@@ -309,6 +309,10 @@ func isRecoverableErr(err error) bool {
 // ignoring them. The file only takes its name once complete: a dest that exists
 // is never fetched again, so an error page or a cut transfer would stay for good.
 func (d *Downloader) downloadExtra(ctx context.Context, rawURL, dest string) {
+	if d.Opts.DryRun {
+		d.planExtra(rawURL, dest)
+		return
+	}
 	if _, err := os.Stat(dest); err == nil {
 		fmt.Fprintf(d.termOut(), "\033[90m%s already downloaded\033[0m\n", filepath.Base(dest))
 		return

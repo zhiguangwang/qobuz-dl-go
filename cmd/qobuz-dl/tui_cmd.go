@@ -28,6 +28,9 @@ var errNoSession = errors.New(`not signed in — choose "Log in (OAuth)" in the 
 // downloader is therefore optional at boot: nil until a session exists, and
 // the actions that need it fail with errNoSession instead.
 func runTUI(ctx context.Context, f *cliFlags) {
+	if f.DryRun {
+		fatalf("--dry-run prints its plan to the terminal and cannot be combined with the tui command")
+	}
 	be := &tuiBackend{flags: f}
 
 	// initDownloader prints as it logs in, which is safe here: the alt screen

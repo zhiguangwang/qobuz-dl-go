@@ -255,6 +255,9 @@ Don't have a URL? Search from the terminal instead:
 
 # Full-screen view with per-track bars, speed and ETA (works with dl, lucky, csv)
 ./qobuz-dl --tui dl https://www.qobuz.com/album/...
+
+# See what would be downloaded, and where, without downloading anything
+./qobuz-dl --dry-run dl https://www.qobuz.com/album/...
 ```
 
 ### Audio quality
@@ -546,6 +549,7 @@ They can go before the command, after it or after its arguments (see
 | `--workers N` | How many tracks to download at once (default 3) |
 | `--tui` | Full-screen download view for `dl`/`lucky`/`csv` (see also the `tui` command) |
 | `--no-db` | Re-download even things you already have |
+| `--dry-run` | Download nothing: print the folders, files and tags the run would write (`dl`/`lucky`/`csv`/`fun`) |
 | `--folder-format` | Album folder name template |
 | `--track-format` | Track file name template |
 | `--lucky-type` | What `lucky` searches: `album`, `track`, `artist`, `playlist` |

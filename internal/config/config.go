@@ -18,19 +18,9 @@ import (
 // With create it makes the directory tree; without it the directory must
 // already exist — which is what scanning an existing music library needs.
 func ResolveDir(dir string, create bool) (string, error) {
-	if dir == "" {
-		return "", fmt.Errorf("directory path is empty")
-	}
-	if strings.HasPrefix(dir, "~/") || dir == "~" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("expand ~: %w", err)
-		}
-		dir = filepath.Join(home, dir[1:])
-	}
-	abs, err := filepath.Abs(dir)
+	abs, err := ExpandDir(dir)
 	if err != nil {
-		return "", fmt.Errorf("resolve path %q: %w", dir, err)
+		return "", err
 	}
 	if create {
 		if err := os.MkdirAll(abs, 0755); err != nil {
@@ -44,6 +34,26 @@ func ResolveDir(dir string, create bool) (string, error) {
 	}
 	if !info.IsDir() {
 		return "", fmt.Errorf("%q is not a directory", abs)
+	}
+	return abs, nil
+}
+
+// ExpandDir expands ~ and relative paths and returns the absolute path,
+// without looking at the disk: the directory may not exist, and is not made.
+func ExpandDir(dir string) (string, error) {
+	if dir == "" {
+		return "", fmt.Errorf("directory path is empty")
+	}
+	if strings.HasPrefix(dir, "~/") || dir == "~" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expand ~: %w", err)
+		}
+		dir = filepath.Join(home, dir[1:])
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", dir, err)
 	}
 	return abs, nil
 }
