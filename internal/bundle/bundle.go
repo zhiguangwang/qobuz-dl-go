@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
 )
 
 const baseURL = "https://play.qobuz.com"
@@ -43,7 +45,7 @@ type Bundle struct {
 // Fetch downloads the Qobuz login page and bundle.js.
 // ctx is used to cancel the requests; pass context.Background() if not needed.
 func Fetch(ctx context.Context) (*Bundle, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: httplog.Wrap(nil)}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/login", nil)
 	if err != nil {

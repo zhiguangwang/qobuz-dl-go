@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
 )
 
 const (
@@ -40,7 +42,7 @@ func New(appID string, secrets []string) *Client {
 	return &Client{
 		AppID:   appID,
 		Secrets: secrets,
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http:    &http.Client{Timeout: 30 * time.Second, Transport: httplog.Wrap(nil)},
 	}
 }
 

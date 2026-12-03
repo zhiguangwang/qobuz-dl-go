@@ -17,6 +17,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl dl <URL>                    # download by URL
 ./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
 ./qobuz-dl --dry-run dl <URL>          # print what would be written, download nothing
+./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
 ./qobuz-dl fun                         # interactive REPL
 ./qobuz-dl tui                         # the whole program in full screen
 ./qobuz-dl lyrics [path]               # .lrc files for an existing library
@@ -49,6 +50,7 @@ internal/downloader/
   db.go              DB of downloaded tracks (one id per line)
   dryrun.go          --dry-run: dryPlan, makeDir, planTrack, planExtra, finishDryRun
   helpers.go         M3U, sanitize, safeJoin, validateFormats, limitNameBytes
+internal/httplog/    --debug: logging http.RoundTripper, redaction
 internal/lyrics/     FLAC/MP3 tag reading + LRCLIB client + orchestrator
 internal/ui/         bubbletea TUI
   backend.go         Backend interface (breaks the import cycle)
@@ -229,6 +231,30 @@ the download directory, not the DB.
 - No bars (`newProgress` returns `nil`), so the plan goes straight to stdout. It cannot
   be combined with `--tui` or the `tui` command: the TUI discards what is printed.
 - The summary is printed by `finishDryRun`, called from `DownloadURLs` and `DownloadCSV`.
+
+### HTTP debug log (`--debug <file>`)
+
+`internal/httplog` is a logging `http.RoundTripper`: one block per exchange with the URL,
+the request headers and body, the status, and the response body **only when it is JSON**
+(or a text body of at most 4 KB, which is an error message). Combined with `--dry-run` it
+shows the metadata of an album without downloading it.
+
+- **Every `http.Client` gets `Transport: httplog.Wrap(...)`** (`api.New`, `bundle.Fetch`,
+  `lyrics.NewClient`, `newDownloadClient`). `Wrap` returns its argument untouched unless
+  `main` called `httplog.Enable`, once, before any client exists (like `ui.SetLang`). It
+  does not replace `http.DefaultTransport`: `newDownloadClient` type-asserts it.
+- **A body that is not logged is not read**: audio, covers, booklets and `bundle.js` get
+  one line and stream through (`TestUnloggedBodyIsNotRead`).
+- **Secrets are replaced with `REDACTED`** in headers, query, form bodies and JSON fields.
+  The lists are separate on purpose: `code` in a query is the OAuth code, `code` in a JSON
+  answer is the error or restriction being debugged. A new credential = a new entry there.
+  That includes who the account belongs to (name, email, birth date, postcode). The user
+  id, the subscription and the short-lived file links are still in the log, so the file is
+  created 0600.
+- It goes to a file because nothing may reach the terminal with bars or a TUI. Each
+  exchange is one `Write`, unbuffered: the log is complete even after `fatalf`.
+- `--debug` takes a value: `--debug dl <URL>` would name the log `dl`, so a command name
+  is refused as the file name.
 
 ### Download directory
 

@@ -451,3 +451,39 @@ func TestOAuthLoginStopsWhenCancelledDuringBundleFetch(t *testing.T) {
 		t.Errorf("the flow went on after Ctrl+C:\n%s", out)
 	}
 }
+
+// TestDebugFlag covers the two things --debug does before any request: it
+// starts a private log, and it refuses a command name as the file — --debug
+// takes a value, so "--debug dl <URL>" would log to "dl" and run the URL as
+// the command. Both stay offline: `dl` without a URL exits in requireArgs.
+func TestDebugFlag(t *testing.T) {
+	t.Run("starts a private log", func(t *testing.T) {
+		log := filepath.Join(t.TempDir(), "http.log")
+		_, stderr, _ := run("--debug", log, "dl")
+		if !strings.Contains(stderr, log) {
+			t.Errorf("stderr = %q, want it to name the log", stderr)
+		}
+		info, err := os.Stat(log)
+		if err != nil {
+			t.Fatalf("no log: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0600 {
+			t.Errorf("log mode = %o, want 600: it holds account details", perm)
+		}
+		if data, _ := os.ReadFile(log); !strings.Contains(string(data), "HTTP debug log") {
+			t.Errorf("log has no header: %q", data)
+		}
+	})
+	t.Run("refuses a command as the file name", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := exec.Command(binaryPath, "--debug", "dl", "https://open.qobuz.com/album/x")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "--debug needs a file name") {
+			t.Errorf("err = %v, output = %q; want the missing file name reported", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "dl")); err == nil {
+			t.Error(`a log named "dl" was created`)
+		}
+	})
+}

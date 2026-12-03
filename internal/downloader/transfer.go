@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
 )
 
 const maxDownloadRetries = 5
@@ -279,7 +281,7 @@ func newDownloadClient() *http.Client {
 		}
 		return stallConn{c, stall}, nil
 	}
-	return &http.Client{Transport: t}
+	return &http.Client{Transport: httplog.Wrap(t)}
 }
 
 // stallConn pushes the read deadline forward before every read, so it only

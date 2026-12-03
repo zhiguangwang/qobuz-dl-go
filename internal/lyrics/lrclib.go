@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
 )
 
 const lrclibBase = "https://lrclib.net/api/get"
@@ -30,7 +32,7 @@ type Client struct {
 // NewClient returns a ready-to-use LRCLIB client with production defaults.
 func NewClient() *Client {
 	return &Client{
-		http:       &http.Client{Timeout: 15 * time.Second},
+		http:       &http.Client{Timeout: 15 * time.Second, Transport: httplog.Wrap(nil)},
 		baseURL:    lrclibBase,
 		retryDelay: 10 * time.Second,
 		StepDelay:  500 * time.Millisecond,

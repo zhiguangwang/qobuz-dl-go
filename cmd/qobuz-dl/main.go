@@ -15,6 +15,7 @@ import (
 
 	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
 	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
 	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
 )
 
@@ -80,6 +81,7 @@ Options:
   --workers N        Concurrent track downloads per album (overrides 'workers' in config.ini; default 3)
   --tui              Full-screen download UI (dl/lucky/csv)
   --dry-run          Download nothing: print the folders, files and tags a run would write
+  --debug <file>     Log every HTTP request and JSON response to <file> (secrets redacted)
   --folder-format    Folder naming format string
   --track-format     Track naming format string
   --smart-discog     Smart discography filter
@@ -108,12 +110,18 @@ func main() {
 	luckyType := fs.String("lucky-type", "album", "")
 	luckyN := fs.Int("lucky-n", 1, "")
 	failed := fs.String("failed", defaultFailedCSV, "")
+	debugLog := fs.String("debug", "", "")
 
 	args := parseArgs(fs, os.Args[1:])
 
 	if showVer {
 		fmt.Println("qobuz-dl", buildVersion())
 		return
+	}
+
+	// Before anything that talks to the network, --reset included.
+	if *debugLog != "" {
+		enableDebugLog(*debugLog)
 	}
 
 	// Context cancelled on Ctrl+C / SIGTERM — propagated into all HTTP calls.
@@ -229,6 +237,28 @@ func showConfig() {
 func purgeDB() {
 	os.Remove(config.ConfigDir() + "/qobuz_dl.db")
 	fmt.Println("\033[32mThe database was deleted.\033[0m")
+}
+
+// commands are the subcommand names main dispatches on.
+var commands = []string{"dl", "lucky", "csv", "oauth", "fun", "tui", "lyrics"}
+
+// enableDebugLog starts the HTTP debug log at path, replacing what was there.
+// It is written as the requests happen, so it is complete even when the
+// program exits through fatalf. The file is private: it is scrubbed of
+// tokens, but still holds the account's details and short-lived file links.
+func enableDebugLog(path string) {
+	// --debug takes a value, so "--debug dl <URL>" names the log "dl" and
+	// leaves the URL as the command.
+	if slices.Contains(commands, path) {
+		fatalf("--debug needs a file name: --debug <file> %s ...", path)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		fatalf("--debug: %v", err)
+	}
+	fmt.Fprintf(f, "qobuz-dl %s HTTP debug log. Tokens, keys and signatures are replaced with REDACTED.\n\n", buildVersion())
+	httplog.Enable(f)
+	fmt.Fprintf(os.Stderr, "\033[33mLogging HTTP traffic to %s\033[0m\n", path)
 }
 
 // requireArgs exits with "<cmd>: <hint>" when a command got no arguments.

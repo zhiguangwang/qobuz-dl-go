@@ -258,6 +258,9 @@ Don't have a URL? Search from the terminal instead:
 
 # See what would be downloaded, and where, without downloading anything
 ./qobuz-dl --dry-run dl https://www.qobuz.com/album/...
+
+# Read the metadata Qobuz sends for an album, without downloading it
+./qobuz-dl --dry-run --debug http.log dl https://www.qobuz.com/album/...
 ```
 
 ### Audio quality
@@ -550,6 +553,7 @@ They can go before the command, after it or after its arguments (see
 | `--tui` | Full-screen download view for `dl`/`lucky`/`csv` (see also the `tui` command) |
 | `--no-db` | Re-download even things you already have |
 | `--dry-run` | Download nothing: print the folders, files and tags the run would write (`dl`/`lucky`/`csv`/`fun`) |
+| `--debug <file>` | Log every HTTP request and the JSON Qobuz answers to `<file>`, with tokens and keys redacted (any command) |
 | `--folder-format` | Album folder name template |
 | `--track-format` | Track file name template |
 | `--lucky-type` | What `lucky` searches: `album`, `track`, `artist`, `playlist` |
