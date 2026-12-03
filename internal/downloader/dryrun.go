@@ -127,7 +127,7 @@ func (d *Downloader) planExtra(rawURL, dest string) {
 
 // planAlbumTracks is the dry run of collectTrackJobs + runTrackJobs: the same
 // skip check and the same link per track, in album order.
-func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, isMultiDisc bool, albumMeta map[string]interface{}, trackFmt string, asked urlAnswers) {
+func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, trackFmt string, asked urlAnswers) {
 	for _, t := range rawItems {
 		track, ok := t.(map[string]interface{})
 		if !ok {
@@ -137,7 +137,7 @@ func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}
 			return
 		}
 		trackID := idStr(track["id"])
-		trackDir := discDir(albumDir, track, isMultiDisc)
+		trackDir := discDir(albumDir, track, discDigits)
 
 		// As in collectTrackJobs: a track in the DB and on disk costs no link.
 		if guess, err := finalTrackPath(trackDir, track, albumMeta, trackFmt, d.Opts.Quality == 5); err == nil && d.alreadyHave(trackID, guess) {

@@ -512,6 +512,12 @@ rather than `01. Overture.flac`. The title tag written into the file gets the
 same name. A title that already names the work is left alone, however the
 two are spaced and punctuated.
 
+`{tracknumber}` has as many digits as the longest disc of the album needs:
+`1` on a disc of up to nine tracks, `01` up to 99, `001` from 100 on. The
+`Disc N` folders of a multi-disc album are numbered the same way, `Disc 01`
+once there are ten. Tracks from a playlist, a CSV or a track URL always get
+two digits.
+
 A `track_format` must contain `{tracknumber}` or `{tracktitle}` — without one
 every track of an album would resolve to the same filename. Anything outside
 these lists is rejected at startup, naming the offending placeholder.

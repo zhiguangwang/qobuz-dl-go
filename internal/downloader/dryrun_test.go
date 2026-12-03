@@ -164,7 +164,7 @@ func TestIntegration_DryRunReports(t *testing.T) {
 			"1 folders to create, 1 other files to fetch",
 		}},
 		{"mp3 tags", threeTracks(), nil, func(o *Options) { o.Quality = 5 }, []string{
-			"MP3 320 kbps", "01. First Song.mp3", "tag     TIT2=First Song",
+			"MP3 320 kbps", "/1. First Song.mp3", "tag     TIT2=First Song",
 		}},
 		{"a track without a link", threeTracks(), func(q *fakeQobuz) { q.noFileURLFor[102] = true }, nil, []string{
 			"fail    at 7 - 24 bit, <96kHz", "2 to download, 0 already there, 1 unavailable",

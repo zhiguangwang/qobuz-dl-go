@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -83,7 +84,7 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 		return fmt.Errorf("no tracks in album %s", albumID)
 	}
 
-	isMultiDisc := detectMultiDisc(rawItems)
+	digits := discDigits(rawItems)
 	trackFmt := cleanFormatStr(d.termOut(), d.Opts.TrackFormat, fileFormat)
 	// Only for the pre-download skip probe: the delivered format is not known
 	// until the file URL comes back, and downloadAndTag reads it from there. A
@@ -91,13 +92,13 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	isMP3 := d.Opts.Quality == 5
 
 	if d.Opts.DryRun {
-		d.planAlbumTracks(ctx, rawItems, albumDir, isMultiDisc, meta, trackFmt, asked)
+		d.planAlbumTracks(ctx, rawItems, albumDir, digits, meta, trackFmt, asked)
 		return nil
 	}
 
 	p := d.newProgress(ctx)
 	restore := d.withBars(p)
-	jobs := d.collectTrackJobs(p, rawItems, albumDir, isMultiDisc, meta, trackFmt, isMP3)
+	jobs := d.collectTrackJobs(p, rawItems, albumDir, digits, meta, trackFmt, isMP3)
 	d.runTrackJobs(ctx, jobs, meta, trackFmt, asked)
 	if p != nil {
 		p.Wait()
@@ -153,29 +154,45 @@ func (d *Downloader) downloadCover(ctx context.Context, imgURL, dir string) {
 	d.downloadExtra(ctx, imgURL, filepath.Join(dir, coverFile))
 }
 
-// detectMultiDisc reports whether the tracklist spans more than one disc.
-func detectMultiDisc(rawItems []interface{}) bool {
+// discDigits is how many digits the "Disc N" folders of the album number
+// their disc with, or 0 when the tracklist sits on a single disc and gets no
+// such folders. It is the width of the highest disc number, so "Disc 2" sorts
+// before "Disc 10" as "Disc 02", while an album of up to nine discs keeps the
+// unpadded name: padding everywhere would move every multi-disc album already
+// in a library, and the run would download it all again next to the old one.
+func discDigits(rawItems []interface{}) int {
 	mediaNumbers := map[float64]bool{}
+	highest := 1
 	for _, t := range rawItems {
 		if track, ok := t.(map[string]interface{}); ok {
 			if mn, ok := track["media_number"].(float64); ok {
 				mediaNumbers[mn] = true
+				highest = max(highest, int(mn))
 			}
 		}
 	}
-	return len(mediaNumbers) > 1
+	if len(mediaNumbers) < 2 {
+		return 0
+	}
+	return len(strconv.Itoa(highest))
 }
 
 // discDir is the directory a track of the album goes in: albumDir, or its
-// "Disc N" subfolder when the album has more than one disc.
-func discDir(albumDir string, track map[string]interface{}, isMultiDisc bool) string {
-	if !isMultiDisc {
+// "Disc N" subfolder when the album has more than one disc (digits > 0, see
+// discDigits).
+func discDir(albumDir string, track map[string]interface{}, digits int) string {
+	if digits == 0 {
 		return albumDir
 	}
-	// Checked like detectMultiDisc does: an unchecked assertion crashed the
-	// program on a track missing media_number.
+	return filepath.Join(albumDir, fmt.Sprintf("Disc %0*d", digits, discNumber(track)))
+}
+
+// discNumber is the disc a track is on; a track without media_number counts
+// as disc 1. Checked like discDigits does: an unchecked assertion crashed the
+// program on such a track.
+func discNumber(track map[string]interface{}) int {
 	mn, _ := track["media_number"].(float64)
-	return filepath.Join(albumDir, fmt.Sprintf("Disc %d", max(1, int(mn))))
+	return max(1, int(mn))
 }
 
 // collectTrackJobs is Phase 1 of an album download, and touches no network:
@@ -185,7 +202,7 @@ func discDir(albumDir string, track map[string]interface{}, isMultiDisc bool) st
 // The skip check requires BOTH a DB entry and the file present on disk — this
 // way, deleting an album from disk causes it to be re-downloaded on the next
 // run instead of silently skipped (only the cover would end up recreated).
-func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, albumDir string, isMultiDisc bool, albumMeta map[string]interface{}, trackFmt string, isMP3 bool) []trackJob {
+func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, trackFmt string, isMP3 bool) []trackJob {
 	var jobs []trackJob
 	for idx, t := range rawItems {
 		track, ok := t.(map[string]interface{})
@@ -197,7 +214,7 @@ func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, a
 		// Compute the disc-aware directory before the skip check so the
 		// existence probe looks at the exact path downloadAndTag will write.
 		// resolveLinks creates it, once the track is known to download.
-		trackDir := discDir(albumDir, track, isMultiDisc)
+		trackDir := discDir(albumDir, track, discDigits)
 
 		if finalPath, err := finalTrackPath(trackDir, track, albumMeta, trackFmt, isMP3); err == nil {
 			if d.alreadyHave(trackID, finalPath) {

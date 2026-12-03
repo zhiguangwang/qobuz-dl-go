@@ -420,9 +420,9 @@ func TestIntegration_DownloadAlbum(t *testing.T) {
 	}
 
 	want := []string{
-		"Test Artist - Test Album/01. First Song.flac",
-		"Test Artist - Test Album/02. Second Song.flac",
-		"Test Artist - Test Album/03. Third Song.flac",
+		"Test Artist - Test Album/1. First Song.flac",
+		"Test Artist - Test Album/2. Second Song.flac",
+		"Test Artist - Test Album/3. Third Song.flac",
 		"Test Artist - Test Album/cover.jpg",
 	}
 	got := relFiles(t, dir)
@@ -455,7 +455,7 @@ func TestIntegration_TracksAreTagged(t *testing.T) {
 		t.Fatalf("downloadAlbum: %v", err)
 	}
 
-	path := filepath.Join(dir, "Test Artist - Test Album", "01. First Song.flac")
+	path := filepath.Join(dir, "Test Artist - Test Album", "1. First Song.flac")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read track: %v", err)
@@ -487,7 +487,7 @@ func TestIntegration_SkipsUnavailableTracks(t *testing.T) {
 		t.Fatalf("downloadAlbum: %v", err)
 	}
 
-	want := []string{"Test Artist - Test Album/01. First Song.flac"}
+	want := []string{"Test Artist - Test Album/1. First Song.flac"}
 	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
@@ -499,9 +499,9 @@ func TestIntegration_SkipsUnavailableTracks(t *testing.T) {
 // bypassing the fallback that only ran on errors.
 func TestIntegration_FallbackOnDegradedResponse(t *testing.T) {
 	all := []string{
-		"Test Artist - Test Album/01. First Song.flac",
-		"Test Artist - Test Album/02. Second Song.flac",
-		"Test Artist - Test Album/03. Third Song.flac",
+		"Test Artist - Test Album/1. First Song.flac",
+		"Test Artist - Test Album/2. Second Song.flac",
+		"Test Artist - Test Album/3. Third Song.flac",
 	}
 	cases := []struct {
 		how      string
@@ -576,7 +576,7 @@ func TestIntegration_FailureReachesRedirectedStdout(t *testing.T) {
 // TestIntegration_MultiDisc pins the "Disc N" layout, which only triggers when
 // media_number varies across the tracklist.
 // A track without media_number on a multi-disc album used to crash the whole
-// program: detectMultiDisc tolerates the missing field, but the per-track
+// program: discDigits tolerates the missing field, but the per-track
 // disc lookup asserted its type unchecked. The track goes to Disc 1.
 func TestIntegration_MultiDiscTrackWithoutMediaNumber(t *testing.T) {
 	q := newFakeQobuz(t, []fakeTrack{
@@ -590,9 +590,9 @@ func TestIntegration_MultiDiscTrackWithoutMediaNumber(t *testing.T) {
 		t.Fatalf("downloadAlbum: %v", err)
 	}
 	want := []string{
-		"Test Artist - Test Album/Disc 1/01. Opener.flac",
-		"Test Artist - Test Album/Disc 1/02. Stray.flac",
-		"Test Artist - Test Album/Disc 2/01. Closer.flac",
+		"Test Artist - Test Album/Disc 1/1. Opener.flac",
+		"Test Artist - Test Album/Disc 1/2. Stray.flac",
+		"Test Artist - Test Album/Disc 2/1. Closer.flac",
 	}
 	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
@@ -611,8 +611,62 @@ func TestIntegration_MultiDisc(t *testing.T) {
 	}
 
 	want := []string{
-		"Test Artist - Test Album/Disc 1/01. Opener.flac",
-		"Test Artist - Test Album/Disc 2/01. Closer.flac",
+		"Test Artist - Test Album/Disc 1/1. Opener.flac",
+		"Test Artist - Test Album/Disc 2/1. Closer.flac",
+	}
+	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("files = %v, want %v", got, want)
+	}
+}
+
+// TestIntegration_MultiDiscPadsFromTenDiscs: "Disc 10" sorted between "Disc 1"
+// and "Disc 2". The number is padded to the width of the highest one, and only
+// then, so the albums of up to nine discs already in a library stay put.
+func TestIntegration_MultiDiscPadsFromTenDiscs(t *testing.T) {
+	q := newFakeQobuz(t, []fakeTrack{
+		{ID: 201, Title: "Opener", Number: 1, MediaNumber: 1, Performer: "Test Artist"},
+		{ID: 202, Title: "Middle", Number: 1, MediaNumber: 2, Performer: "Test Artist"},
+		{ID: 203, Title: "Closer", Number: 1, MediaNumber: 10, Performer: "Test Artist"},
+	})
+	d, dir := newTestDownloader(t, q, func(o *Options) { o.NoCover = true })
+
+	if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+		t.Fatalf("downloadAlbum: %v", err)
+	}
+
+	want := []string{
+		"Test Artist - Test Album/Disc 01/1. Opener.flac",
+		"Test Artist - Test Album/Disc 02/1. Middle.flac",
+		"Test Artist - Test Album/Disc 10/1. Closer.flac",
+	}
+	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("files = %v, want %v", got, want)
+	}
+}
+
+// TestIntegration_TrackNumberWidthFollowsTheDisc: "100." sorted between "10."
+// and "11.". The number is as wide as the highest one on the same disc needs
+// and no wider, so each disc of one album gets its own width.
+func TestIntegration_TrackNumberWidthFollowsTheDisc(t *testing.T) {
+	q := newFakeQobuz(t, []fakeTrack{
+		{ID: 201, Title: "Opener", Number: 1, MediaNumber: 1, Performer: "Test Artist"},
+		{ID: 202, Title: "Closer", Number: 100, MediaNumber: 1, Performer: "Test Artist"},
+		{ID: 203, Title: "Second", Number: 2, MediaNumber: 2, Performer: "Test Artist"},
+		{ID: 204, Title: "Twelfth", Number: 12, MediaNumber: 2, Performer: "Test Artist"},
+		{ID: 205, Title: "Encore", Number: 1, MediaNumber: 3, Performer: "Test Artist"},
+	})
+	d, dir := newTestDownloader(t, q, func(o *Options) { o.NoCover = true })
+
+	if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+		t.Fatalf("downloadAlbum: %v", err)
+	}
+
+	want := []string{
+		"Test Artist - Test Album/Disc 1/001. Opener.flac",
+		"Test Artist - Test Album/Disc 1/100. Closer.flac",
+		"Test Artist - Test Album/Disc 2/02. Second.flac",
+		"Test Artist - Test Album/Disc 2/12. Twelfth.flac",
+		"Test Artist - Test Album/Disc 3/1. Encore.flac",
 	}
 	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
@@ -740,7 +794,7 @@ func TestIntegration_HandleURL(t *testing.T) {
 	if err := d.HandleURL(context.Background(), "https://open.qobuz.com/album/alb1"); err != nil {
 		t.Fatalf("HandleURL: %v", err)
 	}
-	want := []string{"Test Artist - Test Album/01. First Song.flac"}
+	want := []string{"Test Artist - Test Album/1. First Song.flac"}
 	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
@@ -1073,9 +1127,9 @@ func TestIntegration_ExpiredLinkIsRenewedAtSameQuality(t *testing.T) {
 		wantReqs []string // track/getFileUrl requests for track 103, in order
 		wantFile string   // the track's file afterwards; "" = none
 	}{
-		{"renewed", 1, true, []string{"103@7", "103@7"}, "03. Song 3.flac"},
-		{"renewed without fallback", 1, false, []string{"103@7", "103@7"}, "03. Song 3.flac"},
-		{"renewed once, then the fallback", 2, true, []string{"103@7", "103@7", "103@6"}, "03. Song 3.flac"},
+		{"renewed", 1, true, []string{"103@7", "103@7"}, "3. Song 3.flac"},
+		{"renewed without fallback", 1, false, []string{"103@7", "103@7"}, "3. Song 3.flac"},
+		{"renewed once, then the fallback", 2, true, []string{"103@7", "103@7", "103@6"}, "3. Song 3.flac"},
 		{"renewed once, then it fails", 2, false, []string{"103@7", "103@7"}, ""},
 		{"never served: the ladder still ends", 100, true, []string{"103@7", "103@7", "103@6", "103@5"}, ""},
 	}
@@ -1106,7 +1160,7 @@ func TestIntegration_ExpiredLinkIsRenewedAtSameQuality(t *testing.T) {
 
 			var got string
 			for _, f := range relFiles(t, dir) {
-				if base := path.Base(f); strings.HasPrefix(base, "03.") {
+				if base := path.Base(f); strings.HasPrefix(base, "3.") {
 					got = base
 				}
 			}

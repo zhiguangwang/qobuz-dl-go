@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/vbauerster/mpb/v8"
@@ -192,7 +193,7 @@ func finalTrackPath(dir string, trackMeta, albumMeta map[string]interface{}, tra
 	}
 
 	filenameAttrs := map[string]string{
-		"{tracknumber}":   fmt.Sprintf("%02d", int(nestedFloat(trackMeta, "track_number"))),
+		"{tracknumber}":   fmt.Sprintf("%0*d", trackNumberDigits(trackMeta, albumMeta), int(nestedFloat(trackMeta, "track_number"))),
 		"{tracktitle}":    trackTitle,
 		"{artist}":        performer,
 		"{albumartist}":   nestedStr(albumMeta, "artist", "name"),
@@ -217,6 +218,29 @@ func finalTrackPath(dir string, trackMeta, albumMeta map[string]interface{}, tra
 		return "", fmt.Errorf("resolve track path: %w", err)
 	}
 	return finalFile, nil
+}
+
+// trackNumberDigits is how many digits {tracknumber} is written with: as many
+// as the highest track number on the track's disc needs, so that a disc
+// sorts by name ("1." to "9.", "01." to "12.", "001." to "100.") without
+// zeros no track of it needs.
+//
+// The disc is read off the album's tracklist. A loose track (playlist, CSV,
+// track URL) comes without one and gets two digits: its folder mixes albums,
+// so there is no highest number to measure against.
+func trackNumberDigits(trackMeta, albumMeta map[string]interface{}) int {
+	items, _ := walkKeys(albumMeta, []string{"tracks", "items"}).([]interface{})
+	if len(items) == 0 {
+		return 2
+	}
+	disc := discNumber(trackMeta)
+	highest := 0
+	for _, it := range items {
+		if t, ok := it.(map[string]interface{}); ok && discNumber(t) == disc {
+			highest = max(highest, int(nestedFloat(t, "track_number")))
+		}
+	}
+	return len(strconv.Itoa(highest))
 }
 
 // alreadyHave reports whether a track may be skipped: it must be recorded in
