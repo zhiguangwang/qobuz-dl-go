@@ -220,11 +220,53 @@ func idStr(v interface{}) string {
 
 // ---- misc helpers ----
 
+// reUnsafe is what no file name may contain: the characters Windows rejects
+// (which include the "/" every other system rejects) and the control codes.
 var reUnsafe = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]`)
 
+var (
+	reControl       = regexp.MustCompile(`[\x00-\x1f]+`)
+	reTrailingColon = regexp.MustCompile(`(\s*:)+\s*$`)
+	reColonSep      = regexp.MustCompile(`\s*:\s+`)
+	reSpaces        = regexp.MustCompile(`\s{2,}`)
+
+	// What is left after the colons that separate have been handled. A
+	// question mark is dropped rather than replaced: it ends a title, and
+	// "Why_" reads worse than "Why".
+	unsafeReplacer = strings.NewReplacer(
+		":", "-", "/", "-", `\`, "-", "|", "-",
+		`"`, "'",
+		"?", "",
+		"*", "_", "<", "_", ">", "_",
+	)
+)
+
+// sanitize turns a metadata value into something that can be one component
+// of a path on any file system, and that still reads like the title it came
+// from. Every unsafe character used to become "_", which gave
+//
+//	Mendelssohn_ Symphony No. 4 ... Op. 90 _Italian__ I. Allegro vivace
+//
+// Now each one is replaced by what a person would write instead:
+//
+//	Mendelssohn - Symphony No. 4 ... Op. 90 'Italian' - I. Allegro vivace
+//
+// A colon followed by a space separates two parts (" - "), any other colon
+// joins ("12:30" → "12-30"), and one at the end is dropped. The result never
+// contains a character from reUnsafe: that is what keeps a value from adding
+// a path segment (TestSanitizeOutputIsAlwaysSafe).
 func sanitize(s string) string {
-	s = reUnsafe.ReplaceAllString(s, "_")
-	return strings.TrimSpace(s)
+	out := reControl.ReplaceAllString(s, " ")
+	out = reTrailingColon.ReplaceAllString(out, "")
+	out = reColonSep.ReplaceAllString(out, " - ")
+	out = unsafeReplacer.Replace(out)
+	out = strings.TrimSpace(reSpaces.ReplaceAllString(out, " "))
+	if out == "" {
+		// A title made only of dropped characters ("???") must not vanish:
+		// an empty name would leave the track with no name of its own.
+		return strings.TrimSpace(reUnsafe.ReplaceAllString(s, "_"))
+	}
+	return out
 }
 
 // safeJoin joins base with elem, cleans the result, and verifies it still

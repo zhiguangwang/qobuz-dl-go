@@ -521,6 +521,40 @@ run — including any subfolder structure you configured. The run says so when i
 happens. Use `{format}`, which reads `FLAC` or `MP3`, to keep your own template
 at every quality.
 
+#### Characters a file name cannot have
+
+Some characters in a title cannot be part of a file or folder name. Each one
+is replaced by what you would write instead, on every system, so a library
+looks the same on Windows, macOS and Linux:
+
+| In the title | In the name | Example |
+|---|---|---|
+| `:` followed by a space | ` - ` | `Dvořák: Rusalka` → `Dvořák - Rusalka` |
+| `:` anywhere else | `-` | `12:30` → `12-30` |
+| `:` at the end | removed | `Prelude:` → `Prelude` |
+| `"` | `'` | `"Italian"` → `'Italian'` |
+| `/` `\` `\|` | `-` | `AC/DC` → `AC-DC` |
+| `?` | removed | `Who Are You?` → `Who Are You` |
+| `*` `<` `>` | `_` | `M*A*S*H` → `M_A_S_H` |
+| line breaks, tabs | a space | |
+
+Repeated spaces become one, and spaces at either end are removed. So
+
+```
+Mendelssohn: Symphony No. 4 in A Major, Op. 90 "Italian": I. Allegro vivace
+```
+
+is saved as
+
+```
+Mendelssohn - Symphony No. 4 in A Major, Op. 90 'Italian' - I. Allegro vivace
+```
+
+A title made only of removed characters, like `???`, keeps one `_` per
+character instead of ending up empty. This only affects names on disk: the
+tags written into the file keep the original title. A `/` you write in a
+format (`{artist}/{album}`) still makes a subfolder.
+
 ### Where files are saved
 
 In order of priority: the `-d` flag → `download_dir` in the config file →

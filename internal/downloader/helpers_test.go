@@ -14,22 +14,68 @@ import (
 func TestSanitize(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Hello World", "Hello World"},
-		{"AC/DC", "AC_DC"},
-		{"file:name", "file_name"},
-		{`back\slash`, "back_slash"},
-		{"con<trol>", "con_trol_"},
-		{`"quoted"`, "_quoted_"},
-		{"pipe|char", "pipe_char"},
-		{"ques?tion", "ques_tion"},
+		{
+			`Mendelssohn: Symphony No. 4 in A Major, Op. 90 "Italian": I. Allegro vivace`,
+			"Mendelssohn - Symphony No. 4 in A Major, Op. 90 'Italian' - I. Allegro vivace",
+		},
+		// A colon separates when a space follows it, joins otherwise.
+		{"Dvořák: Rusalka", "Dvořák - Rusalka"},
+		{"Ravel : Boléro", "Ravel - Boléro"},
+		{"file:name", "file-name"},
+		{"12:30", "12-30"},
+		{"Prelude:", "Prelude"},
+		{"Prelude : ", "Prelude"},
+		{"AC/DC", "AC-DC"},
+		{"Kyrie / Gloria", "Kyrie - Gloria"},
+		{`back\slash`, "back-slash"},
+		{"pipe|char", "pipe-char"},
+		{`"quoted"`, "'quoted'"},
+		{"Who Are You?", "Who Are You"},
+		{"Why? Because", "Why Because"},
 		{"star*fish", "star_fish"},
+		{"con<trol>", "con_trol_"},
 		{"  spaces  ", "spaces"},
-		{"control\x00char", "control_char"},
-		{"control\x1fchar", "control_char"},
+		{"two  spaces", "two spaces"},
+		{"control\x00char", "control char"},
+		{"line\r\nbreak", "line break"},
+		{"control\x1fchar", "control char"},
+		// Nothing left after dropping: fall back instead of an empty name.
+		{"???", "___"},
+		{":", "_"},
 		{"", ""},
 	}
 	for _, c := range cases {
 		if got := sanitize(c.in); got != c.want {
 			t.Errorf("sanitize(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// Whatever sanitize does to make a name readable, its output is one path
+// component: none of the unsafe characters, on any system. Every pair and
+// triple of them (and of the characters the rules look at around them) is
+// tried, so a rule that produces one from another is caught.
+func TestSanitizeOutputIsAlwaysSafe(t *testing.T) {
+	alphabet := []string{"<", ">", ":", `"`, "/", `\`, "|", "?", "*", "\x00", "\n", "\x1f", " ", "a", "é", ".", "-"}
+	check := func(in string) {
+		got := sanitize(in)
+		if reUnsafe.MatchString(got) {
+			t.Errorf("sanitize(%q) = %q, still has an unsafe character", in, got)
+		}
+		if got != strings.TrimSpace(got) {
+			t.Errorf("sanitize(%q) = %q, has spaces at the ends", in, got)
+		}
+		if got == "" && strings.TrimSpace(in) != "" {
+			t.Errorf("sanitize(%q) is empty", in)
+		}
+	}
+	for _, a := range alphabet {
+		check(a)
+		for _, b := range alphabet {
+			check(a + b)
+			for _, c := range alphabet {
+				check(a + b + c)
+			}
 		}
 	}
 }
@@ -87,27 +133,27 @@ func TestExpandPlaceholders(t *testing.T) {
 			name:   "slash inside value neutralised",
 			format: "{artist}",
 			attrs:  map[string]string{"{artist}": "AC/DC"},
-			want:   "AC_DC",
+			want:   "AC-DC",
 		},
 		{
 			// Combined: template separators kept, in-value separators stripped.
 			name:   "subfolder template with dirty value",
 			format: "{artist}/{album}",
 			attrs:  map[string]string{"{artist}": "GZA/Genius", "{album}": "Liquid Swords"},
-			want:   "GZA_Genius/Liquid Swords",
+			want:   "GZA-Genius/Liquid Swords",
 		},
 		{
 			name:   "backslash inside value neutralised",
 			format: "{title}",
 			attrs:  map[string]string{"{title}": `back\slash`},
-			want:   "back_slash",
+			want:   "back-slash",
 		},
 		{
 			// Colons, quotes, pipes, wildcards, controls — all covered by sanitize.
 			name:   "assorted unsafe chars inside value",
 			format: "{title}",
 			attrs:  map[string]string{"{title}": `a:b"c|d?e*f`},
-			want:   "a_b_c_d_e_f",
+			want:   "a-b'c-de_f",
 		},
 		{
 			// A value is text, not template: a title containing "{artist}"
@@ -262,13 +308,13 @@ func TestFolderFormatSubfolder(t *testing.T) {
 			"{album}":  "Liquid Swords",
 		}
 		folderName := expandPlaceholders("{artist}/{album}", attrs)
-		// The "/" from the value must have been replaced with "_" so the
+		// The "/" from the value must have been replaced so the
 		// resulting path has exactly two segments, not three.
 		got, err := safeJoin(baseDir, filepath.FromSlash(folderName))
 		if err != nil {
 			t.Fatalf("safeJoin returned error: %v", err)
 		}
-		want := filepath.Join(baseDir, "GZA_Genius", "Liquid Swords")
+		want := filepath.Join(baseDir, "GZA-Genius", "Liquid Swords")
 		if got != want {
 			t.Fatalf("got %q, want %q — value should have been flattened", got, want)
 		}
