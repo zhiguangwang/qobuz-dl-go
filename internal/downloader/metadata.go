@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -275,8 +276,12 @@ func buildVorbisComment(tags map[string]string) []byte {
 	vendor := "qobuz-dl"
 	vendorBytes := []byte(vendor)
 
+	// Sorted by name: a map's order changes from one run to the next, and
+	// the same track must come out as the same bytes. It is also the order
+	// the dry run lists them in.
 	var comments [][]byte
-	for k, v := range tags {
+	for _, k := range slices.Sorted(maps.Keys(tags)) {
+		v := tags[k]
 		if v == "" {
 			continue
 		}
@@ -336,12 +341,17 @@ func readCover(dir string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func findCover(dir string) string {
-	candidates := []string{
+// coverCandidates are the places the cover of a track in dir can be: dir
+// itself, or the album folder above it when dir is a "Disc N" subfolder.
+func coverCandidates(dir string) []string {
+	return []string{
 		filepath.Join(dir, coverFile),
 		filepath.Join(filepath.Dir(dir), coverFile),
 	}
-	for _, c := range candidates {
+}
+
+func findCover(dir string) string {
+	for _, c := range coverCandidates(dir) {
 		if _, err := os.Stat(c); err == nil {
 			return c
 		}
@@ -411,7 +421,8 @@ func buildMP3Tags(track, album map[string]interface{}, isTrack bool) map[string]
 func writeID3v23(path string, tags map[string]string, embedArt bool, coverDir string) error {
 	// Build frames
 	var frames []byte
-	for frameID, text := range tags {
+	for _, frameID := range slices.Sorted(maps.Keys(tags)) { // as in buildVorbisComment
+		text := tags[frameID]
 		if text == "" {
 			continue
 		}

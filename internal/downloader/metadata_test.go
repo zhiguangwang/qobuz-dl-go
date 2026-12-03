@@ -742,3 +742,49 @@ func TestTagFLACSkipsOversizedCover(t *testing.T) {
 		t.Error("tags missing after skipping the cover")
 	}
 }
+
+// A map's order changes from one run to the next, so the writers sort: the
+// same track must always be tagged with the same bytes.
+func TestTagOrderIsSorted(t *testing.T) {
+	names := []string{"ALBUM", "ALBUMARTIST", "ARTIST", "BARCODE", "COMPOSER", "COPYRIGHT", "DATE", "DISCNUMBER", "GENRE", "ISRC", "LABEL", "TITLE", "TRACKNUMBER", "URL", "WORK"}
+	frames := []string{"TALB", "TCOM", "TCON", "TCOP", "TIT2", "TPE1", "TPE2", "TPOS", "TRCK", "TYER"}
+
+	// position of each "NAME<sep>" in data, which must come out ascending
+	inOrder := func(t *testing.T, data []byte, keys []string, sep string) {
+		t.Helper()
+		last := -1
+		for _, k := range keys {
+			at := bytes.Index(data, []byte(k+sep))
+			if at < 0 {
+				t.Fatalf("%s is missing", k)
+			}
+			if at < last {
+				t.Fatalf("%s comes before the tag that sorts ahead of it", k)
+			}
+			last = at
+		}
+	}
+	valued := func(keys []string) map[string]string {
+		m := map[string]string{}
+		for _, k := range keys {
+			m[k] = "Café"
+		}
+		return m
+	}
+
+	t.Run("flac", func(t *testing.T) {
+		inOrder(t, buildVorbisComment(valued(names)), names, "=")
+	})
+	t.Run("mp3", func(t *testing.T) {
+		tmp := tempFile(t, "*.mp3")
+		os.WriteFile(tmp, []byte("\xff\xfb\x90\x00audio"), 0644)
+		if err := writeID3v23(tmp, valued(frames), false, ""); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inOrder(t, data, frames, "")
+	})
+}

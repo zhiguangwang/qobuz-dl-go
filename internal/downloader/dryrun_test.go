@@ -32,6 +32,13 @@ func plannedFiles(t *testing.T, out, root string) []string {
 	return files
 }
 
+func twoDiscTracks() []fakeTrack {
+	return []fakeTrack{
+		{ID: 101, Title: "Café", Number: 1, MediaNumber: 1, Performer: "Test Artist"},
+		{ID: 102, Title: "Second Song", Number: 1, MediaNumber: 2, Performer: "Test Artist"},
+	}
+}
+
 func playlistOf(ids ...int) []map[string]interface{} {
 	items := make([]interface{}, len(ids))
 	for i, id := range ids {
@@ -45,10 +52,7 @@ func playlistOf(ids ...int) []map[string]interface{} {
 // and no fewer — and getting there costs no audio, no cover, and no change
 // to the disk, the download directory and the DB included.
 func TestIntegration_DryRunPlanIsWhatARunWrites(t *testing.T) {
-	twoDiscs := []fakeTrack{
-		{ID: 101, Title: "Café", Number: 1, MediaNumber: 1, Performer: "Test Artist"},
-		{ID: 102, Title: "Second Song", Number: 1, MediaNumber: 2, Performer: "Test Artist"},
-	}
+	twoDiscs := twoDiscTracks()
 	cases := []struct {
 		name   string
 		tracks []fakeTrack
@@ -170,6 +174,10 @@ func TestIntegration_DryRunReports(t *testing.T) {
 			"clash", "track 101 already has this name", "1 to download, 0 already there, 0 unavailable, 1 name clashes",
 		}},
 		{"embedded art", threeTracks(), nil, func(o *Options) { o.EmbedArt = true }, []string{"embed   cover art"}},
+		// The one cover of a multi-disc album sits above its "Disc N" folders.
+		{"embedded art on a multi-disc album", twoDiscTracks(), nil, func(o *Options) { o.EmbedArt = true }, []string{
+			"embed   cover art\n[dry-run] mkdir", "Disc 2", "embed   cover art\n[dry-run] summary",
+		}},
 		{"embedded art without a cover", threeTracks(), nil, func(o *Options) { o.EmbedArt, o.NoCover = true, true }, []string{"embed   nothing"}},
 	}
 	for _, c := range cases {
