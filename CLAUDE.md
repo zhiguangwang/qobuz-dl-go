@@ -1,383 +1,389 @@
 # qobuz-dl-go
 
-Traducción a Go de [vitiko98/qobuz-dl](https://github.com/vitiko98/qobuz-dl) con la
-autenticación OAuth del PR #331. Descarga de Qobuz en FLAC/MP3 con tagging propio, TUI
-opcional y descarga de letras desde LRCLIB.
+Go port of [vitiko98/qobuz-dl](https://github.com/vitiko98/qobuz-dl) with the OAuth
+authentication from PR #331. Downloads from Qobuz in FLAC/MP3 with its own tagging, an
+optional TUI and lyrics download from LRCLIB.
 
-## Comandos
+## Commands
 
 ```bash
-go build -o qobuz-dl ./cmd/qobuz-dl/   # binario
+go build -o qobuz-dl ./cmd/qobuz-dl/   # binary
 go vet ./...
-go test -race ./...                    # como CI: siempre con -race
-gofmt -l .                             # debe salir vacío
+go test -race ./...                    # like CI: always with -race
+gofmt -l .                             # must print nothing
 
-./qobuz-dl oauth                       # login (recomendado)
-./qobuz-dl --reset                     # config con user_id + token pegados a mano
-./qobuz-dl dl <URL>                    # descargar por URL
-./qobuz-dl lucky -q 6 "Radiohead"      # buscar y descargar el primero
-./qobuz-dl fun                         # REPL interactivo
-./qobuz-dl tui                         # todo el programa en pantalla completa
-./qobuz-dl lyrics [ruta]               # .lrc para una biblioteca existente
+./qobuz-dl oauth                       # login (recommended)
+./qobuz-dl --reset                     # config with user_id + token pasted by hand
+./qobuz-dl dl <URL>                    # download by URL
+./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
+./qobuz-dl fun                         # interactive REPL
+./qobuz-dl tui                         # the whole program in full screen
+./qobuz-dl lyrics [path]               # .lrc files for an existing library
 ```
 
-## Estructura
+## Layout
 
 ```
-cmd/qobuz-dl/        CLI (flag de stdlib)
-  main.go            usage, main() como dispatcher, handlers cortos
+cmd/qobuz-dl/        CLI (stdlib flag)
+  main.go            usage, main() as dispatcher, short handlers
   flags.go           cliFlags, registerDownloadFlags, loadOrInitConfig, initDownloader
   oauth_cmd.go       runOAuth / oauthLogin
   lyrics_cmd.go      runLyrics
-  tui_cmd.go         tuiBackend: la implementación de ui.Backend
-internal/api/        cliente HTTP de Qobuz
-internal/bundle/     scraper de app_id/secrets de bundle.js
-internal/config/     config.ini (INI propio, sin deps)
+  tui_cmd.go         tuiBackend: the implementation of ui.Backend
+internal/api/        Qobuz HTTP client
+internal/bundle/     scraper for app_id/secrets from bundle.js
+internal/config/     config.ini (own INI parser, no deps)
 internal/downloader/
-  downloader.go      Downloader, New, progreso (termOut/newBar/newProgress), HandleURL
-  collection.go      artista/playlist/label, smartDiscogFilter
-  album.go           downloadAlbum → collectTrackJobs (sin red) → runTrackJobs (pipeline)
-  batch.go           downloadTrackBatch: playlist y CSV por el mismo pipeline
-  track.go           una pista: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
-  transfer.go        downloadWithProgress: reintentos, resume por Range, stall timeout
-  metadata.go        escritura de tags FLAC (Vorbis) y MP3 (ID3v2.3)
+  downloader.go      Downloader, New, progress (termOut/newBar/newProgress), HandleURL
+  collection.go      artist/playlist/label, smartDiscogFilter
+  album.go           downloadAlbum → collectTrackJobs (no network) → runTrackJobs (pipeline)
+  batch.go           downloadTrackBatch: playlist and CSV through the same pipeline
+  track.go           one track: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
+  transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
+  metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
   search.go          Search / SearchURLs
-  csvbatch.go        comando csv
-  interactive.go     REPL de fun
-  oauth.go           flujo OAuth
-  db.go              DB de pistas descargadas (un id por línea)
+  csvbatch.go        csv command
+  interactive.go     REPL for fun
+  oauth.go           OAuth flow
+  db.go              DB of downloaded tracks (one id per line)
   helpers.go         M3U, sanitize, safeJoin, validateFormats, limitNameBytes
-internal/lyrics/     lectura de tags FLAC/MP3 + cliente LRCLIB + orquestador
-internal/ui/         TUI bubbletea
-  backend.go         interfaz Backend (rompe el ciclo de imports)
-  shell.go           menú, búsqueda, cola, config (comando tui)
-  model.go           pantalla de progreso (flag --tui)
-  handle.go          TrackHandle, implementa downloader.ProgressBar
-  lang.go            i18n: T() + mapa es
-  widgets.go         textField y picker hechos a mano
-  styles.go          paleta lipgloss
+internal/lyrics/     FLAC/MP3 tag reading + LRCLIB client + orchestrator
+internal/ui/         bubbletea TUI
+  backend.go         Backend interface (breaks the import cycle)
+  shell.go           menu, search, queue, config (tui command)
+  model.go           progress screen (--tui flag)
+  handle.go          TrackHandle, implements downloader.ProgressBar
+  lang.go            i18n: T() + es map
+  widgets.go         hand-made textField and picker
+  styles.go          lipgloss palette
 ```
 
-## Reglas rápidas
+## Quick rules
 
-- **Dependencias directas: `mpb`, `bubbletea`, `lipgloss`.** Nada nuevo sin discutirlo. Nunca
-  librerías de audio (dhowden/tag, mewkiz/flac, bogem/id3v2…): el parseo es propio, en Go puro.
-- **CLI con `flag` de stdlib**, nada de cobra ni urfave/cli.
-- **Tests solo con stdlib**, sin testify ni mocks externos, offline (`httptest`), table-driven.
-- **Nada escribe a stdout ni stderr mientras hay barras o TUI** (ver "Salida a terminal").
-- **Medir antes de optimizar o de afirmar.** Varias veces aquí el instinto obvio falló y
-  solo lo aclaró una medición.
+- **Direct dependencies: `mpb`, `bubbletea`, `lipgloss`.** Nothing new without discussing it.
+  Never audio libraries (dhowden/tag, mewkiz/flac, bogem/id3v2…): parsing is our own, in pure Go.
+- **CLI with stdlib `flag`**, no cobra or urfave/cli.
+- **Tests with stdlib only**, no testify or external mocks, offline (`httptest`), table-driven.
+- **Nothing writes to stdout or stderr while there are bars or a TUI** (see "Terminal output").
+- **Measure before optimizing or asserting.** Several times here the obvious instinct was
+  wrong and only a measurement settled it.
 
-## Arquitectura
+## Architecture
 
-### Audio: Go puro, y el audio nunca pasa por la RAM
+### Audio: pure Go, and the audio never goes through RAM
 
-Tagging (`downloader/metadata.go`) y lectura de tags (`lyrics/metadata.go`) son propios.
+Tagging (`downloader/metadata.go`) and tag reading (`lyrics/metadata.go`) are our own.
 
-Etiquetar o leer cuesta lo que ocupan los **metadatos**, no la pista:
-- `writeFLACMeta` y `writeID3v23` leen solo la cabecera, la reescriben en memoria y
-  `replaceHead` copia el audio de fichero a fichero (`io.Copy` entre `*os.File`). Escribe a
-  `<ruta>.tag` y renombra al final, así que un fallo a mitad no deja la pista truncada.
-- La portada va como trozo propio, sin copiarse. Una portada de más de 16 MB no se incrusta:
-  la longitud del bloque FLAC es de 24 bits y se desbordaría.
-- `lyrics` para en el último bloque FLAC; en MP3 `readID3Frames` lee solo
-  TIT2/TPE1/TPE2/TALB/TLEN y salta el resto con `Seek`.
+Tagging or reading costs what the **metadata** takes up, not the track:
+- `writeFLACMeta` and `writeID3v23` read only the header, rewrite it in memory, and
+  `replaceHead` copies the audio file to file (`io.Copy` between `*os.File`s). It writes to
+  `<path>.tag` and renames at the end, so a failure halfway does not leave the track truncated.
+- The cover goes as its own chunk, without being copied. A cover over 16 MB is not embedded:
+  the FLAC block length is 24 bits and would overflow.
+- `lyrics` stops at the last FLAC block; for MP3, `readID3Frames` reads only
+  TIT2/TPE1/TPE2/TALB/TLEN and skips the rest with `Seek`.
 
-Resultado medido: un álbum de 12×50 MB con 3 workers pasó de 321 MB de RSS a 14,6 MB. Lo
-guardan `TestTaggingMemoryIndependentOfTrackSize`, `TestReadFLACMemoryIndependentOfFileSize`,
-`TestReadMP3MemoryIndependentOfCover` y `TestTagFLACSkipsOversizedCover`; los benchmarks
-`BenchmarkMem*` de los `mem_test.go` dan las cifras.
+Measured result: a 12×50 MB album with 3 workers went from 321 MB of RSS to 14.6 MB. It is
+guarded by `TestTaggingMemoryIndependentOfTrackSize`, `TestReadFLACMemoryIndependentOfFileSize`,
+`TestReadMP3MemoryIndependentOfCover` and `TestTagFLACSkipsOversizedCover`; the
+`BenchmarkMem*` benchmarks in the `mem_test.go` files give the figures.
 
-Misma regla en las colecciones: `collectionIDs` devuelve solo ids, y mientras llegan las
-páginas `slimPage` guarda de cada item solo `collectionFields`. **Si `smartDiscogFilter`
-empieza a leer un campo nuevo, añádelo a `collectionFields`**
-(`TestSlimPageKeepsWhatSmartDiscogReads` solo cubre los campos que ya conoce).
+Same rule for collections: `collectionIDs` returns only ids, and while the pages arrive
+`slimPage` keeps only `collectionFields` from each item. **If `smartDiscogFilter` starts
+reading a new field, add it to `collectionFields`**
+(`TestSlimPageKeepsWhatSmartDiscogReads` only covers the fields it already knows).
 
-### Salida a terminal: `mpb` por defecto, TUI opcional
+### Terminal output: `mpb` by default, optional TUI
 
-Por defecto se muestran barras `mpb`; `--tui` las cambia por la pantalla bubbletea. **Nunca
-conviven**: con TUI, `newProgress` devuelve `nil` y `mpb` no se crea. El código de descarga
-solo ve la interfaz `ProgressBar`: `*mpb.Bar` la cumple y `ui.TrackHandle` también. Un
-display nuevo = implementar esos métodos + una rama en `newBar`/`newProgress`.
+By default `mpb` bars are shown; `--tui` swaps them for the bubbletea screen. **They never
+coexist**: with the TUI, `newProgress` returns `nil` and `mpb` is not created. The download
+code only sees the `ProgressBar` interface: `*mpb.Bar` satisfies it and so does
+`ui.TrackHandle`. A new display = implement those methods + a branch in `newBar`/`newProgress`.
 
-`TrackHandle` **no manda un mensaje por cada `Read`**: acumula bytes en un `atomic.Int64` que
-el modelo lee cada tick de 100 ms. Un `p.Send()` por lectura satura bubbletea con 6 workers.
-Lo guarda `TestTrackHandleReadSendsNothing`.
+`TrackHandle` **does not send a message per `Read`**: it accumulates bytes in an
+`atomic.Int64` that the model reads on each 100 ms tick. One `p.Send()` per read saturates
+bubbletea with 6 workers. Guarded by `TestTrackHandleReadSendsNothing`.
 
-**Nada a stdout/stderr con barras vivas o TUI activa.** `mpb` repinta el cursor cada 150 ms y
-la alt-screen de bubbletea se traga todo. Cómo escribir:
-- En `downloader`, siempre `fmt.Fprintf(d.termOut(), ...)`. Devuelve el `*mpb.Progress` activo
-  (serializa contra el render), `io.Discard` con TUI, o `os.Stdout` si no hay nada. **Sin
-  terminal (`> log.txt`) devuelve `os.Stdout` aunque haya barras**: mpb no pinta nunca y lo
-  escrito en él se quedaba en un buffer que solo vacía el render; se perdía todo aviso
-  (`TestIntegration_FailureReachesRedirectedStdout`). Las
-  funciones libres (`makeM3U`, `tagFLAC`, `cleanFormatStr`, `printBatchSummary`) reciben el
-  `io.Writer` por parámetro.
-- Un resumen se acumula y se imprime después de `p.Wait()` (así lo hace `lyrics`).
-- Un error que el usuario debe ver **se devuelve**, no se imprime. Bajo TUI sale en la
-  línea de estado; en CLI acaba en `fatalf`. `DownloadURLs` es la excepción a medias: imprime
-  y además devuelve los fallos unidos con `errors.Join`, porque sigue tras un fallo y `dl`/`lucky`
-  salen 0 aunque fallen (con `--tui` se imprimen al cerrar la pantalla). Las colecciones devuelven
-  sin imprimir, o saldría dos veces. Cancelar no es un fallo. El fallo de una pista no sube por
-  `downloadAlbum`: bajo TUI va en su fila con `failTrack`, y `skipTrack` da fila a la que falla
-  antes de tener barra.
-- Excepciones: `interactive.go` y `oauth.go` (tienen la terminal para ellos). Están en la
-  allowlist de `TestNoDirectStdoutWrites`, que escanea el paquete. Esta regla se rompió ocho
-  veces antes de que ese test existiera.
+**Nothing to stdout/stderr with live bars or an active TUI.** `mpb` repaints the cursor every
+150 ms and bubbletea's alt-screen swallows everything. How to write:
+- In `downloader`, always `fmt.Fprintf(d.termOut(), ...)`. It returns the active
+  `*mpb.Progress` (serializes against the render), `io.Discard` with the TUI, or `os.Stdout`
+  if there is nothing. **Without a terminal (`> log.txt`) it returns `os.Stdout` even if there
+  are bars**: mpb never paints and what was written to it stayed in a buffer that only the
+  render flushes; every warning was lost
+  (`TestIntegration_FailureReachesRedirectedStdout`). The free functions (`makeM3U`,
+  `tagFLAC`, `cleanFormatStr`, `printBatchSummary`) take the `io.Writer` as a parameter.
+- A summary is accumulated and printed after `p.Wait()` (that is how `lyrics` does it).
+- An error the user must see **is returned**, not printed. Under the TUI it shows on the
+  status line; in the CLI it ends up in `fatalf`. `DownloadURLs` is the half exception: it
+  prints and also returns the failures joined with `errors.Join`, because it continues after
+  a failure and `dl`/`lucky` exit 0 even if they fail (with `--tui` they are printed when the
+  screen closes). Collections return without printing, or it would show twice. Cancelling is
+  not a failure. A track's failure does not bubble up through `downloadAlbum`: under the TUI
+  it goes in its row with `failTrack`, and `skipTrack` gives a row to one that fails before
+  having a bar.
+- Exceptions: `interactive.go` and `oauth.go` (they have the terminal to themselves). They
+  are on the allowlist of `TestNoDirectStdoutWrites`, which scans the package. This rule was
+  broken eight times before that test existed.
 
-Estilo de las barras `mpb` (reutilizarlo en cualquier feedback visual nuevo):
-- barra `╢█████░░░╟`: `Lbound("╢").Filler("█").Tip("█").Padding("░").Rbound("╟")`
-- etiqueta izquierda de ancho fijo (`truncateStr` / `buildLabel`)
-- etiqueta dinámica con `decor.Any` + `atomic.Value`
-- completado: `decor.OnComplete(decor.Name(""), " \033[32m✓\033[0m")`
+Style of the `mpb` bars (reuse it in any new visual feedback):
+- bar `╢█████░░░╟`: `Lbound("╢").Filler("█").Tip("█").Padding("░").Rbound("╟")`
+- fixed-width left label (`truncateStr` / `buildLabel`)
+- dynamic label with `decor.Any` + `atomic.Value`
+- completed: `decor.OnComplete(decor.Name(""), " \033[32m✓\033[0m")`
 - `mpb.WithRefreshRate(150 * time.Millisecond)`
 
-### TUI completa (`tui`)
+### Full TUI (`tui`)
 
-`qobuz-dl tui` mete todo el programa en una pantalla. `--tui` es otra cosa: solo cambia el
-display de progreso de `dl`/`lucky`/`csv`. Los dos comparten `Model`.
+`qobuz-dl tui` puts the whole program in one screen. `--tui` is something else: it only
+changes the progress display of `dl`/`lucky`/`csv`. Both share `Model`.
 
-- **Ciclo de imports**: `downloader` importa `ui`, así que el shell no puede importar
-  `downloader`. Por eso existe `ui.Backend`, implementada por `tuiBackend`. Una función nueva
-  en el menú = método nuevo en `Backend` y en el adaptador.
-- **OAuth suspende la TUI**: `tuiBackend.Login` hace `p.ReleaseTerminal()`, corre el flujo
-  CLI y `RestoreTerminal()`. Bajo TUI `captureOAuthRedirect` **no lee stdin**: nada interrumpe un
-  `Scanln` en Go puro, y tras la captura automática se quedaba bloqueado robándole teclas a
-  bubbletea. Por eso ahí Enter no abandona la espera: se sale con Ctrl+C o a los 5 minutos.
-- **Arranca sin credenciales**: si `initDownloader` falla, `runTUI` guarda el error en
-  `bootErr` y abre el menú igual, porque el login vive ahí.
-- Toda llamada bloqueante va en un `tea.Cmd`, nunca dentro de `Update`.
-- El progreso llega por `p.Send()` desde el backend; `Update` reenvía al `Model` lo que no
-  reconoce.
-- Cada operación larga tiene su contexto cancelable: Ctrl+C cancela el trabajo y solo sale
-  del programa si no hay nada corriendo.
-- `lyrics.FetchAll` es la versión sin barras de `lyrics.Run`, para usarla bajo la TUI.
-- `View()` pinta solo las filas que caben (`visibleTracks`). `viewChrome`/`shellChrome` son
-  las filas fijas: **si cambias cabecera o pie, cámbialos** (`TestViewFitsTheScreen`).
+- **Import cycle**: `downloader` imports `ui`, so the shell cannot import `downloader`.
+  That is why `ui.Backend` exists, implemented by `tuiBackend`. A new menu feature = a new
+  method on `Backend` and on the adapter.
+- **OAuth suspends the TUI**: `tuiBackend.Login` does `p.ReleaseTerminal()`, runs the CLI
+  flow and `RestoreTerminal()`. Under the TUI `captureOAuthRedirect` **does not read stdin**:
+  nothing interrupts a `Scanln` in pure Go, and after the automatic capture it stayed blocked,
+  stealing keys from bubbletea. So there Enter does not abandon the wait: you leave with
+  Ctrl+C or after 5 minutes.
+- **Starts without credentials**: if `initDownloader` fails, `runTUI` stores the error in
+  `bootErr` and opens the menu anyway, because login lives there.
+- Every blocking call goes in a `tea.Cmd`, never inside `Update`.
+- Progress arrives via `p.Send()` from the backend; `Update` forwards to `Model` whatever it
+  does not recognize.
+- Every long operation has its own cancellable context: Ctrl+C cancels the work and only
+  exits the program if nothing is running.
+- `lyrics.FetchAll` is the bar-less version of `lyrics.Run`, for use under the TUI.
+- `View()` paints only the rows that fit (`visibleTracks`). `viewChrome`/`shellChrome` are
+  the fixed rows: **if you change the header or footer, change them** (`TestViewFitsTheScreen`).
 
-### Idioma de la TUI
+### TUI language
 
-- El inglés vive en el código; `T()` traduce al renderizar y `lang.go` solo tiene el mapa
-  `es`. Una clave que falta sale en inglés, nunca en blanco.
-- `SetLang` se llama una vez desde `main()`, antes de cualquier `tea.Program` (no lleva lock).
-- Los mensajes de estado van por `T()`. Los **errores** se quedan en inglés, sin `T()`, como
-  en el resto de paquetes.
-- Tests: `TestMenuRendersFullySpanish` compara la salida real (una tabla completa no detecta
-  un sitio de render que no la consulta). `TestEnglishRenderStaysEnglish` renderiza en inglés
-  y falla si aparece algún valor del mapa `es`, que es lo único que caza español hardcodeado
-  sin acentos. `readUISources` lee **directorios**, no una lista de ficheros.
+- English lives in the code; `T()` translates at render time and `lang.go` only has the `es`
+  map. A missing key shows in English, never blank.
+- `SetLang` is called once from `main()`, before any `tea.Program` (it takes no lock).
+- Status messages go through `T()`. **Errors** stay in English, without `T()`, as in the
+  rest of the packages.
+- Tests: `TestMenuRendersFullySpanish` compares the real output (a complete table does not
+  detect a render site that does not consult it). `TestEnglishRenderStaysEnglish` renders in
+  English and fails if any value from the `es` map appears, which is the only thing that
+  catches hardcoded Spanish without accents. `readUISources` reads **directories**, not a
+  list of files.
 
 ### CLI
 
-`main()` solo registra flags, atiende los atajos de config (`--version`, `--reset`,
-`--show-config`, `--purge`), monta el contexto cancelable y despacha. Nada de lógica inline.
+`main()` only registers flags, handles the config shortcuts (`--version`, `--reset`,
+`--show-config`, `--purge`), sets up the cancellable context and dispatches. No inline logic.
 
-- Un subcomando nuevo = `run<Name>(ctx, args, ...)` + una línea en el switch. Usa
-  `requireArgs` y `mustDownloader`. Va en su propio `<name>_cmd.go` solo si tiene sustancia
-  (~80 líneas).
-- **Un solo `FlagSet` y `parseArgs`**. `flag` de stdlib para en el primer posicional, así
-  que `dl <URL> -q 27` ignoraba `-q` en silencio. `parseArgs` quita un posicional cada vez y
-  vuelve a parsear; el `--` literal se separa antes del bucle.
-- `TestAdvertisedFlagsExist` comprueba que cada `qobuz-dl --xxx` citado en las fuentes esté
-  registrado. Es estático a propósito: ejecutar `--reset` escribiría el config del usuario.
+- A new subcommand = `run<Name>(ctx, args, ...)` + one line in the switch. Use
+  `requireArgs` and `mustDownloader`. It goes in its own `<name>_cmd.go` only if it has
+  substance (~80 lines).
+- **A single `FlagSet` and `parseArgs`**. Stdlib `flag` stops at the first positional, so
+  `dl <URL> -q 27` silently ignored `-q`. `parseArgs` removes one positional at a time and
+  parses again; the literal `--` is split off before the loop.
+- `TestAdvertisedFlagsExist` checks that every `qobuz-dl --xxx` mentioned in the sources is
+  registered. It is static on purpose: running `--reset` would write the user's config.
 
-### Formatos de nombre: validar en la entrada, nunca degradar en silencio
+### Name formats: validate on input, never degrade silently
 
-`folder_format` y `track_format` son entrada del usuario, y aceptarlas mal no da error: da
-pistas que no existen. Pasó en el issue #23:
+`folder_format` and `track_format` are user input, and accepting them wrongly gives no
+error: it gives tracks that do not exist. It happened in issue #23:
 
-1. Un placeholder desconocido sobrevivía tal cual en la plantilla.
-2. Los 12 tracks del álbum resolvían al mismo nombre.
-3. Los 3 workers renombraban al mismo destino; ganaba el último.
-4. El resto veía el fichero presente, se saltaba sin aviso y quedaba en la DB.
+1. An unknown placeholder survived as-is in the template.
+2. All 12 tracks of the album resolved to the same name.
+3. The 3 workers renamed to the same destination; the last one won.
+4. The rest saw the file present, skipped without warning and ended up in the DB.
 
-Síntoma: lista 12, descarga 1, ningún error. Por eso:
+Symptom: lists 12, downloads 1, no error. Therefore:
 
-- **Placeholder desconocido = error** que nombra el token y la lista válida.
-- **Un `track_format` sin `{tracknumber}` ni `{tracktitle}` también es error.**
-- `validateFormats` se llama desde `New`, el único punto común de CLI, TUI, csv y fun. La
-  calidad se valida en `initDownloader`, antes de tocar la red.
-- **Si `cleanFormatStr` sustituye la plantilla** (MP3 no tiene bit depth), lo avisa.
-- **El límite de nombre es por componente y en bytes** (255). `limitNameBytes` recorta solo
-  el último componente, por runas enteras, y añade el id del track para que dos títulos
-  largos no choquen.
-- `TestREADMEPlaceholderParity`: los placeholders del README y los de `expandPlaceholders`
-  deben coincidir en los dos sentidos. El README llegó a anunciar `{genre}` y `{composer}`
-  sin que existieran.
+- **Unknown placeholder = error** that names the token and the valid list.
+- **A `track_format` with neither `{tracknumber}` nor `{tracktitle}` is also an error.**
+- `validateFormats` is called from `New`, the only point common to CLI, TUI, csv and fun.
+  Quality is validated in `initDownloader`, before touching the network.
+- **If `cleanFormatStr` replaces the template** (MP3 has no bit depth), it says so.
+- **The name limit is per component and in bytes** (255). `limitNameBytes` trims only the
+  last component, by whole runes, and appends the track id so that two long titles do not
+  collide.
+- `TestREADMEPlaceholderParity`: the placeholders in the README and those in
+  `expandPlaceholders` must match in both directions. The README once advertised `{genre}`
+  and `{composer}` when they did not exist.
 
-### Directorio de descarga
+### Download directory
 
-Prioridad: flag `-d` > `download_dir` en `config.ini` > `./qobuz-downloader`.
-`config.ResolveDir(dir, create)` expande `~` y resuelve la ruta; `lyrics` lo llama con
-`create=false` (la biblioteca debe existir). No confundir `Config.DownloadDir` (la ruta) con
-la constante `config.DefaultFolder` (el formato de carpeta por defecto).
+Priority: `-d` flag > `download_dir` in `config.ini` > `./qobuz-downloader`.
+`config.ResolveDir(dir, create)` expands `~` and resolves the path; `lyrics` calls it with
+`create=false` (the library must exist). Do not confuse `Config.DownloadDir` (the path) with
+the constant `config.DefaultFolder` (the default folder format).
 
-**El directorio no es nuestro**: `-d .` es la forma documentada de descargar en el CWD, así
-que puede ser `~` o `/`. Nunca recorrer y borrar desde ahí; se borra solo lo que el run
-escribió, por su ruta (`TestIntegration_DownloadURLsLeavesForeignFilesAlone`).
+**The directory is not ours**: `-d .` is the documented way to download into the CWD, so it
+can be `~` or `/`. Never walk and delete from there; delete only what the run wrote, by its
+path (`TestIntegration_DownloadURLsLeavesForeignFilesAlone`).
 
-### Descargas: reintentos y stall timeout
+### Downloads: retries and stall timeout
 
-`downloadWithProgress` reintenta hasta 5 veces con backoff (1/2/4/8 s) y reanuda con
-`Range: bytes=N-`. Si el servidor ignora el Range (responde 200), trunca y empieza de cero.
-Al rendirse, el error lleva la causa del último intento.
+`downloadWithProgress` retries up to 5 times with backoff (1/2/4/8 s) and resumes with
+`Range: bytes=N-`. If the server ignores the Range (answers 200), it truncates and starts
+from scratch. On giving up, the error carries the cause of the last attempt.
 
-**Que `getFileUrl` responda bien no garantiza los bytes**: el CDN sirvió 1 byte de 54 MB y
-cortó, siempre, para una pista en 24 bits cuya versión de 16 bits bajaba bien. Por eso,
-agotados los reintentos, `downloadAndTag` pide la calidad inferior con `fileURLBelow` (el
-mismo fallback de `fileURL`), salvo con `--no-fallback`.
+**`getFileUrl` answering fine does not guarantee the bytes**: the CDN served 1 byte of
+54 MB and cut off, every time, for a 24-bit track whose 16-bit version downloaded fine. So,
+once retries are exhausted, `downloadAndTag` asks for the next lower quality with
+`fileURLBelow` (the same fallback as `fileURL`), unless `--no-fallback` is set.
 
-**Los enlaces caducan** (`etsp=`, ~1 h según terceros; Akamai responde 410). Un 403/410 es
-`errLinkExpired` y `downloadAndTag` pide un enlace nuevo **en la misma calidad, una vez por
-pista**, antes de bajar de calidad: antes un 24 bits caducado se guardaba en 16. Esa "una
-vez" es lo que hace terminar el bucle: sin ella, un CDN que respondiera siempre 410 lo
-mantendría vivo. Si tocas el bucle, mantén una medida que decrezca en cada `continue`: la
-calidad baja o la renovación se gasta (`TestIntegration_ExpiredLinkIsRenewedAtSameQuality`).
+**Links expire** (`etsp=`, ~1 h according to third parties; Akamai answers 410). A 403/410
+is `errLinkExpired` and `downloadAndTag` asks for a new link **at the same quality, once per
+track**, before dropping quality: previously an expired 24-bit was saved as 16. That "once"
+is what makes the loop terminate: without it, a CDN that always answered 410 would keep it
+alive. If you touch the loop, keep a measure that decreases on every `continue`: the quality
+drops or the renewal is spent (`TestIntegration_ExpiredLinkIsRenewedAtSameQuality`).
 
-### Pipeline: enlaces por delante, descargas detrás
+### Pipeline: links ahead, downloads behind
 
-Álbum (`runTrackJobs`), playlist y CSV (`downloadTrackBatch`) son el mismo pipeline: **un**
-resolver, en orden, pide enlace (y metadatos, portada y carpeta en las sueltas) y pasa el
-trabajo por un canal de capacidad `Workers`; los workers solo descargan, etiquetan y
-registran. Pedir todos los enlaces antes era el 39 % de un álbum con la latencia real de la
-API (~180 ms por llamada), y los enlaces envejecían esperando.
+Album (`runTrackJobs`), playlist and CSV (`downloadTrackBatch`) are the same pipeline:
+**one** resolver, in order, requests the link (and metadata, cover and folder for loose
+tracks) and passes the job through a channel of capacity `Workers`; the workers only
+download, tag and record. Requesting all the links up front was 39 % of an album at the
+API's real latency (~180 ms per call), and the links aged while waiting.
 
-- **El resolver es único a propósito**: dos pistas sueltas de un álbum comparten `cover.jpg`,
-  y tiene que estar en disco antes de etiquetar cualquiera.
-- **Va como mucho 2W+1 enlaces por delante** de las descargas empezadas: W esperan en el
-  canal, uno lo tiene el resolver y W los tienen workers que aún no han pedido el audio. La
-  cota se alcanza, así que el umbral de `TestIntegration_WorkerCounts` es exacto.
-- **Cada pista en vuelo necesita su propio `.tmp`**: las sueltas usaban todas `.01.tmp` y en
-  paralelo se pisaban. El índice es la posición en el álbum o en el lote.
-- Cada resultado lo escribe una sola goroutine en su propio hueco (`results[i]`); se leen
-  tras `wg.Wait()`.
+- **The resolver is single on purpose**: two loose tracks from one album share `cover.jpg`,
+  and it has to be on disk before tagging either.
+- **It runs at most 2W+1 links ahead** of the downloads started: W wait in the channel, one
+  is held by the resolver and W are held by workers that have not yet requested the audio.
+  The bound is reached, so the threshold in `TestIntegration_WorkerCounts` is exact.
+- **Every track in flight needs its own `.tmp`**: loose tracks all used `.01.tmp` and
+  overwrote each other in parallel. The index is the position in the album or in the batch.
+- Each result is written by a single goroutine into its own slot (`results[i]`); they are
+  read after `wg.Wait()`.
 
-**No hay tope total por petición.** Un `http.Client.Timeout` de 10 min hacía fallar toda
-pista que tardara más, fuera cual fuera la velocidad. `newDownloadClient` pone un deadline de
-lectura que avanza con cada `Read` (`stallTimeout`, 60 s): corta una conexión muerta, nunca
-una lenta. Si el usuario paró se decide con `ctx.Err()`, no por el tipo del error.
+**There is no total cap per request.** An `http.Client.Timeout` of 10 min made every track
+that took longer fail, whatever the speed. `newDownloadClient` sets a read deadline that
+advances with each `Read` (`stallTimeout`, 60 s): it cuts a dead connection, never a slow
+one. Whether the user stopped is decided with `ctx.Err()`, not by the error's type.
 
-**Solo se reanuda lo que escribió la propia llamada.** `downloadWithProgress` borra lo que haya
-en `dest` antes del primer intento: un `kill -9` deja el `.tmp`, el nombre se repite de una
-ejecución a otra (`.NN.tmp` por posición), y reanudarlo empalmaba bytes de otro fichero con un
-tamaño que cuadraba. **Una pista que no llega a su nombre final es un fallo**, no un aviso: `tagAndRename`
-devuelve el error del `Rename`, o quedaría en la DB sin estar en disco. **`downloadExtra` escribe
-a `.tmp` y renombra**: un `cover.jpg` existente no se vuelve a pedir, así que una página de error
-o un corte se quedarían para siempre.
+**Only what the call itself wrote is resumed.** `downloadWithProgress` deletes whatever is
+at `dest` before the first attempt: a `kill -9` leaves the `.tmp`, the name repeats from one
+run to the next (`.NN.tmp` by position), and resuming it spliced bytes from another file
+with a size that added up. **A track that does not reach its final name is a failure**, not
+a warning: `tagAndRename` returns the `Rename` error, or it would be in the DB without being
+on disk. **`downloadExtra` writes to `.tmp` and renames**: an existing `cover.jpg` is not
+requested again, so an error page or a cut-off download would stay forever.
 
-### Autenticación y config
+### Authentication and config
 
-**Un error de red nunca lleva la URL.** `*url.Error` imprime la URL entera, y el login pone el
-token en la query: `doRequest` y `downloadWithProgress` se quedan solo con la causa
+**A network error never carries the URL.** `*url.Error` prints the whole URL, and login puts
+the token in the query: `doRequest` and `downloadWithProgress` keep only the cause
 (`TestRequestErrorsHideTheQuery`).
 
-La autenticación por contraseña está rota (401 desde abril de 2026). Dos vías:
-1. **OAuth** (`qobuz-dl oauth`): un servidor local captura el redirect con
-   `user_auth_token=` o `code_autorisation=` (con `code` como fallback). Funciona end to end.
-2. **Token** (`qobuz-dl --reset`): pegar user_id + user_auth_token desde DevTools.
+Password authentication is broken (401 since April 2026). Two routes:
+1. **OAuth** (`qobuz-dl oauth`): a local server captures the redirect with
+   `user_auth_token=` or `code_autorisation=` (with `code` as fallback). Works end to end.
+2. **Token** (`qobuz-dl --reset`): paste user_id + user_auth_token from DevTools.
 
-`loadOrInitConfig(skipCredentials)` en `flags.go`: si hay `config.ini` lo carga; si no, con
-`false` llama a `config.Reset()` (pide credenciales) y con `true` a `config.InitConfig()`
-(solo preferencias). `initDownloader` pasa `false`; `runOAuth` pasa `true` y guarda el token
-con `config.SaveToken`. `runLyrics` usa `config.Load()` directamente.
+`loadOrInitConfig(skipCredentials)` in `flags.go`: if there is a `config.ini` it loads it;
+if not, with `false` it calls `config.Reset()` (asks for credentials) and with `true`
+`config.InitConfig()` (preferences only). `initDownloader` passes `false`; `runOAuth` passes
+`true` and saves the token with `config.SaveToken`. `runLyrics` uses `config.Load()` directly.
 
-**Nunca pedir user_id/token en `oauth` ni en `lyrics`.**
+**Never ask for user_id/token in `oauth` or in `lyrics`.**
 
-**Cuando la auth falla, el consejo impreso es la única salida del usuario: tiene que ser el
-correcto.** Ejemplos que ya fallaron: se anunciaba un `--token` que no existía, y una cuenta
-gratuita (`IneligibleError`) recibía "usa `--reset`", que no arregla nada porque las
-credenciales son correctas. La ruta de token propaga el error tal cual, sin consejo.
+**When auth fails, the printed advice is the user's only way out: it has to be the right
+one.** Examples that already went wrong: a `--token` flag that did not exist was advertised,
+and a free account (`IneligibleError`) was told "use `--reset`", which fixes nothing because
+the credentials are correct. The token route propagates the error as-is, with no advice.
 
 ### `lyrics`
 
-- LRCLIB: `GET /api/get?track_name&artist_name&album_name&duration`. Prefiere `syncedLyrics`
-  sobre `plainLyrics`; 404 = sin letra (no es un error); 429 = un reintento tras `retryDelay`;
-  `duration` se omite si es 0. 500 ms entre peticiones (`StepDelay`).
-- Duración MP3: `TLEN` → cabecera Xing/Info → estimación CBR.
-- `Run` → `runWithClient(dir, client)`: el cliente se inyecta por parámetro para los tests.
-- Salta ficheros que ya tienen `.lrc`.
+- LRCLIB: `GET /api/get?track_name&artist_name&album_name&duration`. Prefers `syncedLyrics`
+  over `plainLyrics`; 404 = no lyrics (not an error); 429 = one retry after `retryDelay`;
+  `duration` is omitted if it is 0. 500 ms between requests (`StepDelay`).
+- MP3 duration: `TLEN` → Xing/Info header → CBR estimate.
+- `Run` → `runWithClient(dir, client)`: the client is injected as a parameter for tests.
+- Skips files that already have an `.lrc`.
 
 ## Tests
 
-### Reglas
+### Rules
 
-- Stdlib solamente, offline, table-driven, subtests con `t.Run`.
-- Inyección por parámetro (`Run` → `runWithClient`), no con clientes globales.
-- Los fakes (`fakeFLAC`, `fakeMP3`) viven en `*_test.go`.
-- Antes de añadir un test: busca si ya hay uno y extiende su tabla.
-- `cmd/qobuz-dl` marca 0 % de cobertura porque sus tests son black-box: compilan el binario
-  y lo ejecutan como subproceso.
+- Stdlib only, offline, table-driven, subtests with `t.Run`.
+- Injection by parameter (`Run` → `runWithClient`), not with global clients.
+- Fakes (`fakeFLAC`, `fakeMP3`) live in `*_test.go`.
+- Before adding a test: check whether one already exists and extend its table.
+- `cmd/qobuz-dl` shows 0 % coverage because its tests are black-box: they build the binary
+  and run it as a subprocess.
 
-### Técnicas que usamos
+### Techniques we use
 
-- **Validar un test con mutaciones**: rompe la línea a propósito y comprueba que el test
-  falla. Un test que sigue verde con el código roto no prueba nada.
-- **Aserción sobre el efecto propio.** Ejemplo: que la DB salte un track no se prueba viendo
-  que no se re-descarga (el `os.Stat` de `downloadAndTag` ya lo impide), sino viendo que no
-  se llama a `track/getFileUrl`.
-- **Test diferencial desechable** para refactors con resultado silenciosamente rompible:
-  copia la versión vieja como `xxxOld` en un `zz_diff_test.go`, compara con entradas
-  aleatorias y **bórralo antes de commitear**.
-- **Integración** (`integration_test.go`): servidor Qobuz falso + `rewriteTransport`,
-  inyectado con `api.NewWithHTTP(appID, secrets, hc)` (el `baseURL` de `api` es const).
+- **Validate a test with mutations**: break the line on purpose and check that the test
+  fails. A test that stays green with broken code proves nothing.
+- **Assert on the effect itself.** Example: that the DB skips a track is not proven by
+  seeing it is not re-downloaded (the `os.Stat` in `downloadAndTag` already prevents that),
+  but by seeing that `track/getFileUrl` is not called.
+- **Throwaway differential test** for refactors whose result can break silently: copy the
+  old version as `xxxOld` into a `zz_diff_test.go`, compare with random inputs and **delete
+  it before committing**.
+- **Integration** (`integration_test.go`): fake Qobuz server + `rewriteTransport`, injected
+  with `api.NewWithHTTP(appID, secrets, hc)` (the `baseURL` in `api` is a const).
 
-### Trampas ya pisadas
+### Traps already stepped on
 
-- **Codificaciones: usa siempre un carácter no ASCII.** `string(b)` reinterpreta los bytes
-  como UTF-8, no convierte desde Latin-1: `Café` salía como `"Caf\xe9"`. Lo correcto es
-  `rune(b)` byte a byte. Los tests en ASCII lo ocultaron.
-- **Alineaciones: recorre todos los desplazamientos.** Un único dato puede caer en frontera
-  por casualidad (120 runas de 3 bytes recortadas a 246 bytes, múltiplo de 3).
-- **Una tabla completa no cubre un sitio de render que no la consulta.** Compara salida real.
-- **`-race` en local.** CI corre `go test -race` y estuvo rojo cuatro pushes seguidos sin que
-  nadie lo viera: `stallConn.Read` leía la global `stallTimeout` desde la goroutine de
-  `net/http`, que sobrevive al subtest, mientras el `t.Cleanup` la restauraba. Una global que
-  un test ajusta no debe leerse desde goroutines que no son del test; captúrala al construir
-  el objeto. Tras cada push, `gh run list`.
-- **`defer cancel()` no sirve si antes esperas a quien lo necesita.** `runDisplay` esperaba
-  `<-errc` con el `cancel` diferido, así que salir de `--tui` no paraba la descarga. Por eso
-  `runUnderScreen` cancela en cuanto `show` devuelve.
-- **Un id numérico nunca con `%v`.** JSON decodifica a `float64` y `%v` da `1.2345678e+07`. En
-  `downloader` usa `idStr`; `extractUserInfo` lo convierte aparte (`api` no puede importarlo).
-- **La documentación también se testea**: `TestAdvertisedFlagsExist` y
-  `TestREADMEPlaceholderParity` existen porque la doc anunció cosas que no existían.
+- **Encodings: always use a non-ASCII character.** `string(b)` reinterprets the bytes as
+  UTF-8, it does not convert from Latin-1: `Café` came out as `"Caf\xe9"`. The right way is
+  `rune(b)` byte by byte. ASCII tests hid it.
+- **Alignments: walk every offset.** A single datum can land on a boundary by chance
+  (120 3-byte runes trimmed to 246 bytes, a multiple of 3).
+- **A complete table does not cover a render site that does not consult it.** Compare real
+  output.
+- **`-race` locally.** CI runs `go test -race` and was red for four pushes in a row without
+  anyone noticing: `stallConn.Read` read the global `stallTimeout` from the `net/http`
+  goroutine, which outlives the subtest, while `t.Cleanup` restored it. A global that a test
+  adjusts must not be read from goroutines that do not belong to the test; capture it when
+  constructing the object. After every push, `gh run list`.
+- **`defer cancel()` is no use if you first wait for whoever needs it.** `runDisplay` waited
+  on `<-errc` with the `cancel` deferred, so leaving `--tui` did not stop the download.
+  That is why `runUnderScreen` cancels as soon as `show` returns.
+- **Never a numeric id with `%v`.** JSON decodes to `float64` and `%v` gives `1.2345678e+07`.
+  In `downloader` use `idStr`; `extractUserInfo` converts it separately (`api` cannot import it).
+- **Documentation is tested too**: `TestAdvertisedFlagsExist` and
+  `TestREADMEPlaceholderParity` exist because the docs advertised things that did not exist.
 
 ### CI (`.github/workflows/ci.yml`)
 
-`gofmt -l .` vacío → `go vet ./...` → `go test -race -cover ./...`.
+`gofmt -l .` empty → `go vet ./...` → `go test -race -cover ./...`.
 
-**`go 1.26` va sin parche a propósito.** `setup-go` (CI y release) lee esa línea: con un
-parche fijo instala exactamente ese (así se estuvo compilando con 1.24.0, con 32
-vulnerabilidades de stdlib); sin parche instala la última 1.26.x. La línea `toolchain`
-es para local: sin ella `GOTOOLCHAIN=auto` busca un `go1.26` que no existe.
+**`go 1.26` has no patch version on purpose.** `setup-go` (CI and release) reads that line:
+with a fixed patch it installs exactly that one (that is how builds were using 1.24.0, with
+32 stdlib vulnerabilities); without a patch it installs the latest 1.26.x. The `toolchain`
+line is for local use: without it `GOTOOLCHAIN=auto` looks for a `go1.26` that does not exist.
 
 ### Benchmarks
 
-- `go test ./internal/downloader -run '^$' -bench E2E -benchtime 1x -count 6`: álbum y playlist
-  contra el Qobuz falso con `apiDelay` (180 ms, medido) y `audioRate`. Compara con `benchstat`
-  contra una ejecución anterior. `t.TempDir()` cae en tmpfs: para medir disco, `TMPDIR`.
+- `go test ./internal/downloader -run '^$' -bench E2E -benchtime 1x -count 6`: album and
+  playlist against the fake Qobuz with `apiDelay` (180 ms, measured) and `audioRate`. Compare
+  with `benchstat` against a previous run. `t.TempDir()` lands on tmpfs: to measure disk,
+  set `TMPDIR`.
 
-## Medido y descartado
+## Measured and discarded
 
-Para no volver a investigarlo:
+So it does not get investigated again:
 
-- **CPU propia** (JSON a `map`, nombres, tags, barras, DB, el deadline por `Read` de `stallConn`,
-  locks): todo el trabajo de un álbum suma < 1 ms frente a segundos de red (nombres 5,5 µs,
-  tags 3,5 µs, decode de un álbum de 12 pistas 151 µs). El cuello de botella es cómo se
-  espera a la red.
-- **`lyrics` en paralelo**: no. Va en serie a 75–92 req/min y LRCLIB pide peticiones
-  secuenciales, ~90/min con User-Agent propio (`lrclib.net/docs.txt`).
-- El buffer de 32 KB de `io.Copy` por intento y los cierres de `mpb` por `Read`: basura
-  (~1 MB por álbum), no RSS.
-- El RSS de `--version` (8,4 MB) es casi todo páginas del binario. Para separar memoria
-  propia de compartida usa `RssAnon`/`RssFile` en `/proc/<pid>/status`, no `/usr/bin/time`.
-- "LRCLIB no reutiliza la conexión tras un 404": falso. Habla HTTP/2 y la conexión se
-  reutiliza (visto con `httptrace`).
-- Complejidad cognitiva: la penaliza el **anidamiento**, no el número de pasadas. Colapsar
-  pasadas no la bajó; sacar el trabajo interno a una función sí. Mayor valor hoy: `pickBest`
-  (14).
-- `bundle.js` no se cuelga, es lento: 9,5 MB sin comprimir aunque se pida gzip, entre 2 y más de
-  35 s en 12 descargas, con las dos IPs de `play.qobuz.com`. `curl` y Go tardan igual. Por eso
-  `oauth` avisa de la espera, y un Ctrl+C ahí aborta en vez de caer al fallback de la config.
-- **Last.fm retirado** (2026-09-23): la API XSPF 1.0 devolvía 404 siempre. Si vuelve, que sea
-  con la API 2.0 y una `api_key` en `config.ini`.
+- **Our own CPU** (JSON to `map`, names, tags, bars, DB, `stallConn`'s per-`Read` deadline,
+  locks): all the work for an album adds up to < 1 ms against seconds of network (names
+  5.5 µs, tags 3.5 µs, decoding a 12-track album 151 µs). The bottleneck is how we wait for
+  the network.
+- **`lyrics` in parallel**: no. It runs serially at 75–92 req/min and LRCLIB asks for
+  sequential requests, ~90/min with its own User-Agent (`lrclib.net/docs.txt`).
+- The 32 KB `io.Copy` buffer per attempt and the `mpb` closures per `Read`: garbage
+  (~1 MB per album), not RSS.
+- The RSS of `--version` (8.4 MB) is almost all binary pages. To separate our own memory
+  from shared memory use `RssAnon`/`RssFile` in `/proc/<pid>/status`, not `/usr/bin/time`.
+- "LRCLIB does not reuse the connection after a 404": false. It speaks HTTP/2 and the
+  connection is reused (seen with `httptrace`).
+- Cognitive complexity: it is penalized by **nesting**, not by the number of passes.
+  Collapsing passes did not lower it; pulling the inner work out into a function did.
+  Highest value today: `pickBest` (14).
+- `bundle.js` does not hang, it is slow: 9.5 MB uncompressed even when gzip is requested,
+  between 2 and more than 35 s over 12 downloads, with both IPs of `play.qobuz.com`. `curl`
+  and Go take the same. That is why `oauth` warns about the wait, and a Ctrl+C there aborts
+  instead of falling back to the config.
+- **Last.fm removed** (2026-09-23): the XSPF 1.0 API always returned 404. If it comes back,
+  let it be with the 2.0 API and an `api_key` in `config.ini`.
