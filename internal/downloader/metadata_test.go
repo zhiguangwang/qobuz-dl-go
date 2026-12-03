@@ -3,8 +3,10 @@ package downloader
 import (
 	"bytes"
 	"encoding/binary"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -276,39 +278,102 @@ func TestFormatCopyright(t *testing.T) {
 	}
 }
 
-func TestBuildFLACTags_IsTrack(t *testing.T) {
-	track := map[string]interface{}{
+// flacTagAlbum is the album half of a Qobuz response, with the fields the
+// tags are built from.
+func flacTagAlbum() map[string]interface{} {
+	return map[string]interface{}{
+		"title":                 "My Album",
+		"artist":                map[string]interface{}{"name": "Album Artist"},
+		"release_date_original": "2024-01-15",
+		"tracks_count":          float64(12),
+		"genres_list":           []interface{}{"Pop/Rock"},
+		"label":                 map[string]interface{}{"name": "Best Label"},
+		"copyright":             "(P) 2024",
+		"upc":                   "0002894316532",
+		"release_type":          "album",
+		"url":                   "https://www.qobuz.com/fr-fr/album/my-album/0002894316532",
+		"media_count":           float64(2),
+	}
+}
+
+func flacTagTrack() map[string]interface{} {
+	return map[string]interface{}{
 		"title":        "My Song",
 		"track_number": float64(4),
 		"media_number": float64(1),
 		"performer":    map[string]interface{}{"name": "Performer"},
 		"copyright":    "(P) 2024",
-		"album": map[string]interface{}{
-			"title":                 "My Album",
-			"artist":                map[string]interface{}{"name": "Album Artist"},
-			"release_date_original": "2024-01-15",
-			"tracks_count":          float64(12),
-			"genres_list":           []interface{}{"Pop/Rock"},
-			"label":                 map[string]interface{}{"name": "Best Label"},
-		},
+		"isrc":         "DEF058903920",
+		"work":         "Sémiramide",
+		"performers":   "Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer",
 	}
-	tags := buildFLACTags(track, nil, true)
+}
 
-	check := func(key, want string) {
-		t.Helper()
-		if got := tags[key]; got != want {
-			t.Errorf("tag %s = %q, want %q", key, got, want)
+// The same tags must come out whether the album arrives next to the track
+// (album download) or inside it (a lone track, a playlist).
+func TestBuildFLACTags(t *testing.T) {
+	want := map[string]string{
+		"TITLE":       "Sémiramide - My Song",
+		"TRACKNUMBER": "4",
+		"TRACKTOTAL":  "12",
+		"DISCNUMBER":  "1",
+		"DISCTOTAL":   "2",
+		"ARTIST":      "Performer",
+		"ALBUMARTIST": "Album Artist",
+		"ALBUM":       "My Album",
+		"DATE":        "2024-01-15",
+		"GENRE":       "Pop, Rock",
+		"LABEL":       "Best Label",
+		"COPYRIGHT":   "\u2117 2024",
+		"BARCODE":     "0002894316532",
+		"RELEASETYPE": "album",
+		"URL":         "https://www.qobuz.com/fr-fr/album/my-album/0002894316532",
+		"ISRC":        "DEF058903920",
+		"WORK":        "Sémiramide",
+		"PERFORMERS":  "Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer",
+	}
+	nested := flacTagTrack()
+	nested["album"] = flacTagAlbum()
+	tests := []struct {
+		name         string
+		track, album map[string]interface{}
+		isTrack      bool
+	}{
+		{"album download", flacTagTrack(), flacTagAlbum(), false},
+		{"lone track", nested, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildFLACTags(tt.track, tt.album, tt.isTrack)
+			for k, v := range got {
+				if v == "" {
+					delete(got, k) // the writer leaves empty tags out
+				}
+			}
+			if !maps.Equal(got, want) {
+				for _, k := range slices.Sorted(maps.Keys(want)) {
+					if got[k] != want[k] {
+						t.Errorf("tag %s = %q, want %q", k, got[k], want[k])
+					}
+				}
+				for k, v := range got {
+					if _, ok := want[k]; !ok {
+						t.Errorf("unexpected tag %s = %q", k, v)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A field Qobuz does not send must not become an empty or zero tag.
+func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
+	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, false)
+	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "PERFORMERS"} {
+		if v := tags[k]; v != "" {
+			t.Errorf("tag %s = %q, want none", k, v)
 		}
 	}
-	check("TITLE", "My Song")
-	check("TRACKNUMBER", "4")
-	check("ARTIST", "Performer")
-	check("ALBUMARTIST", "Album Artist")
-	check("ALBUM", "My Album")
-	check("DATE", "2024-01-15")
-	check("TRACKTOTAL", "12")
-	check("LABEL", "Best Label")
-	check("COPYRIGHT", "\u2117 2024")
 }
 
 func TestBuildFLACTags_WithVersion(t *testing.T) {

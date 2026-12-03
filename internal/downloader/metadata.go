@@ -62,26 +62,35 @@ func buildFLACTags(track, album map[string]interface{}, isTrack bool) map[string
 	if tn, ok := track["track_number"].(float64); ok {
 		t["TRACKNUMBER"] = fmt.Sprintf("%d", int(tn))
 	}
-	if mn, ok := track["media_number"].(float64); ok && mn > 1 {
+	if mn, ok := track["media_number"].(float64); ok {
 		t["DISCNUMBER"] = fmt.Sprintf("%d", int(mn))
 	}
 	if composer := nestedStr(track, "composer", "name"); composer != "" {
 		t["COMPOSER"] = composer
 	}
+	// Copied as Qobuz gives them. PERFORMERS is the whole credits string
+	// ("Name, Role, Role - Name, Role"): it is not split into CONDUCTOR,
+	// LYRICIST and the like, because that would depend on a free-text layout
+	// and its names do not always agree with the structured fields.
+	t["ISRC"] = nestedStr(track, "isrc")
+	t["WORK"] = strings.TrimSpace(nestedStr(track, "work"))
+	t["PERFORMERS"] = nestedStr(track, "performers")
 
 	performer := nestedStr(track, "performer", "name")
 	if isTrack {
+		// A lone track carries its album inside it.
+		album, _ = track["album"].(map[string]interface{})
 		if performer == "" {
-			performer = nestedStr(track, "album", "artist", "name")
+			performer = nestedStr(album, "artist", "name")
 		}
 		t["ARTIST"] = performer
 		t["GENRE"] = formatGenres(sliceStrings(track, "album", "genres_list"))
-		t["ALBUMARTIST"] = nestedStr(track, "album", "artist", "name")
-		t["TRACKTOTAL"] = fmt.Sprintf("%v", nestedFloat(track, "album", "tracks_count"))
-		t["ALBUM"] = nestedStr(track, "album", "title")
-		t["DATE"] = nestedStr(track, "album", "release_date_original")
+		t["ALBUMARTIST"] = nestedStr(album, "artist", "name")
+		t["TRACKTOTAL"] = fmt.Sprintf("%v", nestedFloat(album, "tracks_count"))
+		t["ALBUM"] = nestedStr(album, "title")
+		t["DATE"] = nestedStr(album, "release_date_original")
 		t["COPYRIGHT"] = formatCopyright(nestedStr(track, "copyright"))
-		t["LABEL"] = nestedStr(track, "album", "label", "name")
+		t["LABEL"] = nestedStr(album, "label", "name")
 	} else {
 		if performer == "" {
 			performer = nestedStr(album, "artist", "name")
@@ -96,6 +105,15 @@ func buildFLACTags(track, album map[string]interface{}, isTrack bool) map[string
 		}
 		t["COPYRIGHT"] = formatCopyright(nestedStr(album, "copyright"))
 		t["LABEL"] = nestedStr(album, "label", "name")
+	}
+
+	t["BARCODE"] = nestedStr(album, "upc")
+	t["RELEASETYPE"] = nestedStr(album, "release_type")
+	// As Qobuz sends it: the store in the path is the API's choice (fr-fr
+	// for a GB account), not the account's.
+	t["URL"] = nestedStr(album, "url")
+	if mc := nestedFloat(album, "media_count"); mc > 0 {
+		t["DISCTOTAL"] = fmt.Sprintf("%d", int(mc))
 	}
 
 	return t
