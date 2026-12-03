@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -61,7 +62,10 @@ func makeM3U(w io.Writer, dir string) {
 // gets the work in front ("Il Barbiere di Siviglia - Overture"). Classical
 // albums name their tracks after the movement alone, so a disc of overtures
 // is otherwise eight tracks called "Overture". Either part is left out when
-// the title already carries it.
+// the title already carries it. For the work, "carries" is judged on letters
+// and digits alone (see squash): Qobuz spells the two fields independently, and a title
+// of `Waltz No. 1 in E Flat, Op. 18 -"Grande valse brillante"` under a work of
+// `Waltz No.1 in E flat, Op.18 -'Grande valse brillante'` is the same text.
 func getTitle(item map[string]interface{}) string {
 	title, _ := item["title"].(string)
 	version, _ := item["version"].(string)
@@ -70,10 +74,21 @@ func getTitle(item map[string]interface{}) string {
 	}
 	work, _ := item["work"].(string)
 	work = strings.TrimSpace(work)
-	if work != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(work)) {
+	if work != "" && !strings.Contains(squash(title), squash(work)) {
 		title = work + " - " + title
 	}
 	return title
+}
+
+// squash reduces s to its letters and digits, lowercased, so that spacing,
+// punctuation and quote style do not make two spellings of one name differ.
+func squash(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }
 
 // cleanFormatStr strips a stray file extension from a format string and, when

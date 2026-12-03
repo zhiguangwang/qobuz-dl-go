@@ -491,6 +491,16 @@ func TestGetTitle(t *testing.T) {
 		{"work goes in front", map[string]interface{}{"title": "Overture", "work": "Il Barbiere di Siviglia"}, "Il Barbiere di Siviglia - Overture"},
 		{"version stays on the title", map[string]interface{}{"title": "Ouvertüre", "version": "Live", "work": "Die Zauberflöte"}, "Die Zauberflöte - Ouvertüre (Live)"},
 		{"title already names the work", map[string]interface{}{"title": "Die ZAUBERFLÖTE: Ouvertüre", "work": "Die Zauberflöte"}, "Die ZAUBERFLÖTE: Ouvertüre"},
+		{"work spelled differently", map[string]interface{}{
+			"title": `Waltz No. 1 in E Flat, Op. 18 -"Grande valse brillante"`,
+			"work":  `Waltz No.1 in E flat, Op.18 -'Grande valse brillante'`,
+		}, `Waltz No. 1 in E Flat, Op. 18 -"Grande valse brillante"`},
+		{"work spelled differently, non-ASCII", map[string]interface{}{
+			"title": "Die Zauberflöte, K. 620 – “Ouvertüre”",
+			"work":  "Die Zauberflöte K.620",
+		}, "Die Zauberflöte, K. 620 – “Ouvertüre”"},
+		{"a different number is a different work", map[string]interface{}{"title": "Waltz No. 2", "work": "Waltz No.1"}, "Waltz No.1 - Waltz No. 2"},
+		{"work of punctuation only", map[string]interface{}{"title": "Song", "work": "-"}, "Song"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
