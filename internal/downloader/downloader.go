@@ -19,8 +19,8 @@ import (
 	"github.com/vbauerster/mpb/v8/cwriter"
 	"github.com/vbauerster/mpb/v8/decor"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/api"
-	"github.com/Aeneaj/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
 )
 
 const (

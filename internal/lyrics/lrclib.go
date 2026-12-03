@@ -56,7 +56,7 @@ func (c *Client) Fetch(ctx context.Context, info AudioInfo) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "qobuz-dl-go (github.com/Aeneaj/qobuz-dl-go)")
+	req.Header.Set("User-Agent", "qobuz-dl-go")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.http.Do(req)

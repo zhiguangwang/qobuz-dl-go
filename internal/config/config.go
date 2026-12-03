@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/bundle"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/bundle"
 )
 
 // ResolveDir expands ~ and relative paths and returns the absolute path.

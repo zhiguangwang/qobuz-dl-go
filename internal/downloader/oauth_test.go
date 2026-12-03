@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
 )
 
 // oauthClient wires a Client to a fake Qobuz whose user/login returns body.

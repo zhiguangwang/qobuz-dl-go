@@ -9,9 +9,9 @@ import (
 	"os"
 	"slices"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/api"
-	"github.com/Aeneaj/qobuz-dl-go/internal/config"
-	"github.com/Aeneaj/qobuz-dl-go/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
 )
 
 // Wiring between the CLI surface and the downloader: flag registration,

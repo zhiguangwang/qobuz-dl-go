@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
 )
 
 // SearchResult is one item for CLI display.

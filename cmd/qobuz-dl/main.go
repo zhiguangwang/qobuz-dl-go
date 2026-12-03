@@ -13,9 +13,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/config"
-	"github.com/Aeneaj/qobuz-dl-go/internal/downloader"
-	"github.com/Aeneaj/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
 )
 
 // version is set at build time via -ldflags "-X main.version=v1.x.x" (the

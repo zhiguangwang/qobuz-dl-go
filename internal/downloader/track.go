@@ -10,7 +10,7 @@ import (
 
 	"github.com/vbauerster/mpb/v8"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
 )
 
 // downloadTrackByID downloads one track on its own, into its album's folder.

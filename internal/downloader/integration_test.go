@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
 )
 
 // Integration tests for the album/track download flow: a fake Qobuz API plus a

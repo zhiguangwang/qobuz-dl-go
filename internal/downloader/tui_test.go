@@ -11,7 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/Aeneaj/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
 )
 
 // headlessTUI builds a bubbletea program that processes messages but draws

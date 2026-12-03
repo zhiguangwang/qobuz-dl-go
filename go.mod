@@ -1,4 +1,4 @@
-module github.com/Aeneaj/qobuz-dl-go
+module github.com/zhiguangwang/qobuz-dl-go
 
 go 1.26
 
