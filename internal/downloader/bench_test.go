@@ -28,7 +28,7 @@ import (
 
 	"github.com/vbauerster/mpb/v8"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ui"
 )
 
 // ---- end to end -----------------------------------------------------------

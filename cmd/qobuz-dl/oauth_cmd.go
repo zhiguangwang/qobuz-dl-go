@@ -7,10 +7,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/bundle"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/bundle"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
 )
 
 func runOAuth(ctx context.Context, args []string) {

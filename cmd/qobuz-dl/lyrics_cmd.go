@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/lyrics"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/lyrics"
 )
 
 // dir is the -d value from the top-level FlagSet. Options are parsed wherever

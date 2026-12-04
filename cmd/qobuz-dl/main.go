@@ -13,10 +13,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ui"
 )
 
 // version is set at build time via -ldflags "-X main.version=v1.x.x" (the

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 )
 
 // OAuthLogin runs the full OAuth flow:

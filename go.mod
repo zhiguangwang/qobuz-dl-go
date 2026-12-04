@@ -1,4 +1,4 @@
-module github.com/zhiguangwang/qobuz-dl-go
+module github.com/zhiguangwang/qobuz-dl-go/v2
 
 go 1.26
 

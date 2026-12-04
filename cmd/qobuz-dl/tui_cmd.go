@@ -10,10 +10,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/config"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/lyrics"
-	"github.com/zhiguangwang/qobuz-dl-go/internal/ui"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/lyrics"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ui"
 )
 
 // errNoSession is what every Qobuz-backed action returns before login. It

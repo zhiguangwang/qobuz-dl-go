@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
 )
 
 // binaryPath builds the binary once and returns its path.

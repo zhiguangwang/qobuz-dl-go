@@ -463,6 +463,11 @@ files that predate a change.
 - **`--version` prints the same string**, `qobuz-dl-go <version>`, and the `--debug` log
   opens with it. The binary, the commands in the usage and the config folder are still
   `qobuz-dl`. A build from a working tree says e.g. `v1.6.1-40-g06a0718-dirty` in both.
+- **The module path ends in `/v2`, and has to match the major version of the tags.** The
+  go command ignores a `v2.x` tag for a module without the suffix: a plain `go build` at
+  the `v2.0.0` tag, whose `go.mod` had none, stamped `v1.6.2-0.<date>-<hash>`, and that
+  went into the vendor string. `make build` and the release workflow never showed it:
+  they inject `git describe`. A `v3` tag needs `/v3` here and in every import.
 - FLAC only: ID3 has no such field. Test: `TestIntegration_VendorNamesTheVersion`.
 
 ### Pipeline: links ahead, downloads behind

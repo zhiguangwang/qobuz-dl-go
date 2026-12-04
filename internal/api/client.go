@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhiguangwang/qobuz-dl-go/internal/httplog"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
 )
 
 const (
