@@ -313,24 +313,25 @@ func flacTagTrack() map[string]interface{} {
 // (album download) or inside it (a lone track, a playlist).
 func TestBuildFLACTags(t *testing.T) {
 	want := vorbisTags{
-		"TITLE":       {"Sémiramide - My Song"},
-		"TRACKNUMBER": {"4"},
-		"TRACKTOTAL":  {"12"},
-		"DISCNUMBER":  {"1"},
-		"DISCTOTAL":   {"2"},
-		"ARTIST":      {"Performer"},
-		"ALBUMARTIST": {"Album Artist"},
-		"ALBUM":       {"My Album"},
-		"DATE":        {"2024-01-15"},
-		"GENRE":       {"Pop/Rock", "Rock"},
-		"LABEL":       {"Best Label"},
-		"COPYRIGHT":   {"\u2117 2024"},
-		"BARCODE":     {"0002894316532"},
-		"RELEASETYPE": {"album"},
-		"URL":         {"https://www.qobuz.com/fr-fr/album/my-album/0002894316532"},
-		"ISRC":        {"DEF058903920"},
-		"WORK":        {"Sémiramide"},
-		"DESCRIPTION": {"Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer"},
+		"TITLE":          {"Sémiramide - My Song"},
+		"TRACKNUMBER":    {"4"},
+		"TRACKTOTAL":     {"12"},
+		"DISCNUMBER":     {"1"},
+		"DISCTOTAL":      {"2"},
+		"ARTIST":         {"Performer"},
+		"ALBUMARTIST":    {"Album Artist"},
+		"ALBUM":          {"My Album"},
+		"DATE":           {"2024-01-15"},
+		"GENRE":          {"Pop/Rock", "Rock"},
+		"LABEL":          {"Best Label"},
+		"COPYRIGHT":      {"\u2117 2024"},
+		"ALBUMCOPYRIGHT": {"\u2117 2024"},
+		"BARCODE":        {"0002894316532"},
+		"RELEASETYPE":    {"album"},
+		"URL":            {"https://www.qobuz.com/fr-fr/album/my-album/0002894316532"},
+		"ISRC":           {"DEF058903920"},
+		"WORK":           {"Sémiramide"},
+		"DESCRIPTION":    {"Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer"},
 	}
 	nested := flacTagTrack()
 	nested["album"] = flacTagAlbum()
@@ -414,33 +415,58 @@ func TestBuildFLACTags_AlbumArtists(t *testing.T) {
 	}
 }
 
-// The two ways buildFLACTags is called differ in where the album is and in
-// whose copyright is written: the album's for an album download, the track's
-// own for a lone track.
-func TestBuildFLACTags_AlbumAndCopyrightSource(t *testing.T) {
-	track := map[string]interface{}{
-		"title":     "x",
-		"copyright": "(P) 1999 Track",
-		"album":     map[string]interface{}{"title": "Inside", "copyright": "(P) 1999 Inside"},
+// The two ways buildFLACTags is called differ only in where the album is:
+// given next to the track, or inside it.
+func TestBuildFLACTags_AlbumSource(t *testing.T) {
+	track := map[string]interface{}{"title": "x", "album": map[string]interface{}{"title": "Inside"}}
+	given := map[string]interface{}{"title": "Given"}
+	for _, tt := range []struct {
+		name    string
+		isTrack bool
+		want    string
+	}{
+		{"album download", false, "Given"},
+		{"lone track", true, "Inside"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := buildFLACTags(track, given, nil, tt.isTrack)["ALBUM"]; !slices.Equal(got, []string{tt.want}) {
+				t.Errorf("ALBUM = %q, want %q", got, tt.want)
+			}
+		})
 	}
-	given := map[string]interface{}{"title": "Given", "copyright": "(P) 1999 Given"}
+}
+
+// COPYRIGHT is the track's notice and ALBUMCOPYRIGHT the album's, however the
+// track was downloaded. An album download used to write the album's on every
+// track, and a lone track its own.
+func TestBuildFLACTags_Copyrights(t *testing.T) {
 	tests := []struct {
 		name                 string
-		isTrack              bool
-		wantAlbum, wantRight string
+		track, album         string
+		wantTrack, wantAlbum []string
 	}{
-		{"album download", false, "Given", "\u2117 1999 Given"},
-		{"lone track", true, "Inside", "\u2117 1999 Track"},
+		{"both, and different", "(P) 1960 Geffen Records", "(C) 1961 Geffen Records (P) 2016 Geffen Records ",
+			[]string{"\u2117 1960 Geffen Records"}, []string{"\u00a9 1961 Geffen Records \u2117 2016 Geffen Records"}},
+		{"both, and the same", "2025 Café Records", "2025 Café Records",
+			[]string{"2025 Café Records"}, []string{"2025 Café Records"}},
+		{"none on the track", "", "(P) 1999 Album",
+			[]string{"\u2117 1999 Album"}, []string{"\u2117 1999 Album"}},
+		{"none on the album", "(P) 1999 Track", "", []string{"\u2117 1999 Track"}, nil},
+		{"none at all", "", " ", nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildFLACTags(track, given, nil, tt.isTrack)
-			if !slices.Equal(got["ALBUM"], []string{tt.wantAlbum}) {
-				t.Errorf("ALBUM = %q, want %q", got["ALBUM"], tt.wantAlbum)
+			album := map[string]interface{}{"copyright": tt.album}
+			check := func(flow string, tags vorbisTags) {
+				if !slices.Equal(tags["COPYRIGHT"], tt.wantTrack) {
+					t.Errorf("%s: COPYRIGHT = %q, want %q", flow, tags["COPYRIGHT"], tt.wantTrack)
+				}
+				if !slices.Equal(tags["ALBUMCOPYRIGHT"], tt.wantAlbum) {
+					t.Errorf("%s: ALBUMCOPYRIGHT = %q, want %q", flow, tags["ALBUMCOPYRIGHT"], tt.wantAlbum)
+				}
 			}
-			if !slices.Equal(got["COPYRIGHT"], []string{tt.wantRight}) {
-				t.Errorf("COPYRIGHT = %q, want %q", got["COPYRIGHT"], tt.wantRight)
-			}
+			check("album download", buildFLACTags(map[string]interface{}{"title": "x", "copyright": tt.track}, album, nil, false))
+			check("lone track", buildFLACTags(map[string]interface{}{"title": "x", "copyright": tt.track, "album": album}, nil, nil, true))
 		})
 	}
 }
@@ -448,7 +474,7 @@ func TestBuildFLACTags_AlbumAndCopyrightSource(t *testing.T) {
 // A field Qobuz does not send must not become an empty or zero tag.
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
 	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, nil, false)
-	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "DESCRIPTION", "GENRE"} {
+	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "DESCRIPTION", "GENRE", "COPYRIGHT", "ALBUMCOPYRIGHT"} {
 		if v, ok := tags[k]; ok {
 			t.Errorf("tag %s = %q, want none", k, v)
 		}

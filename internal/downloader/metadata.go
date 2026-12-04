@@ -122,11 +122,20 @@ func albumArtists(album map[string]interface{}) []string {
 // GENRE, broadest first, as resolveGenres returned them for the album: they
 // are not in the metadata, which names only the album's own genre.
 func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack bool) vorbisTags {
-	// A lone track carries its album inside it, and its copyright on itself.
-	copyright := nestedStr(album, "copyright")
+	// A lone track carries its album inside it.
 	if isTrack {
 		album, _ = track["album"].(map[string]interface{})
-		copyright = nestedStr(track, "copyright")
+	}
+	// Two notices, and they differ for most tracks: the track's is the
+	// recording's own, the album's is the release's (often © and ℗, and the
+	// year of a remaster). ALBUMCOPYRIGHT is our own name: there is no
+	// established one for the second.
+	notice := func(of map[string]interface{}) string {
+		return strings.TrimSpace(formatCopyright(nestedStr(of, "copyright")))
+	}
+	copyright, albumCopyright := notice(track), notice(album)
+	if copyright == "" {
+		copyright = albumCopyright
 	}
 
 	t := vorbisTags{}
@@ -156,7 +165,8 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 		t.set("DISCTOTAL", fmt.Sprintf("%d", int(mc)))
 	}
 	t.set("DATE", nestedStr(album, "release_date_original"))
-	t.set("COPYRIGHT", formatCopyright(copyright))
+	t.set("COPYRIGHT", copyright)
+	t.set("ALBUMCOPYRIGHT", albumCopyright)
 	t.set("LABEL", nestedStr(album, "label", "name"))
 	t.set("BARCODE", nestedStr(album, "upc"))
 	t.set("RELEASETYPE", nestedStr(album, "release_type"))

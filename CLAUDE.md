@@ -432,6 +432,20 @@ parse it.
 - Tests: `TestParsePerformers`, `TestBuildFLACTags_Artists`,
   `TestReadFLAC_FirstOfSeveralArtists`.
 
+### COPYRIGHT is the track's notice, ALBUMCOPYRIGHT the album's
+
+Qobuz sends a notice on the track and another on the album, and they are not copies: they
+differed for 72 % of 2,867 sampled tracks. The track's is the recording's ("℗ 1960 Geffen
+Records") and can vary within one album; the album's is the release's ("© 1961 Geffen
+Records ℗ 2016 Geffen Records"). An album download used to write the album's on every
+track and a lone track its own, so one track was tagged two ways.
+
+- `COPYRIGHT` = `track.copyright`, falling back to the album's; `ALBUMCOPYRIGHT` =
+  `album.copyright`, written even when the two are equal. Same for both flows.
+- **`ALBUMCOPYRIGHT` is our own name** (decided by the user, 2026-12-04). No established
+  tag holds an album-level notice and no player reads this one; it is for tag viewers.
+- FLAC only: `TCOP` is as it was. Test: `TestBuildFLACTags_Copyrights`.
+
 ### Pipeline: links ahead, downloads behind
 
 Album (`runTrackJobs`), playlist and CSV (`downloadTrackBatch`) are the same pipeline:
