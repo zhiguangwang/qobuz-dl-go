@@ -56,26 +56,66 @@ func tagFLAC(w io.Writer, tmpFile, coverDir, finalFile string, track, album map[
 	return os.Rename(tmpFile, finalFile)
 }
 
-func buildFLACTags(track, album map[string]interface{}, isTrack bool) map[string]string {
-	t := map[string]string{}
+// vorbisTags are the comments of a FLAC file: each name with its values, in
+// the order they are written. A Vorbis comment name may repeat — that is how
+// a track has several genres or artists a player can index one by one — so a
+// name holds a list, and nothing here joins or splits a value.
+type vorbisTags map[string][]string
 
-	t["TITLE"] = getTitle(track)
+// set gives name these values, replacing any it had. Empty values are left
+// out, and a name left with none is not a tag at all: a field Qobuz does not
+// send must not become an empty comment.
+func (t vorbisTags) set(name string, values ...string) {
+	var kept []string
+	for _, v := range values {
+		if v != "" {
+			kept = append(kept, v)
+		}
+	}
+	if len(kept) == 0 {
+		delete(t, name)
+		return
+	}
+	t[name] = kept
+}
+
+// lines returns the comments as "NAME=value", one per value. Names are
+// sorted — a map's order changes from one run to the next, and the same track
+// must come out as the same bytes — and the values of a name keep the order
+// they were set in, which is theirs to mean something by. It is what the
+// writer stores and what the dry run lists.
+func (t vorbisTags) lines() []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(t)) {
+		for _, v := range t[name] {
+			if v != "" {
+				out = append(out, strings.ToUpper(name)+"="+v)
+			}
+		}
+	}
+	return out
+}
+
+func buildFLACTags(track, album map[string]interface{}, isTrack bool) vorbisTags {
+	t := vorbisTags{}
+
+	t.set("TITLE", getTitle(track))
 	if tn, ok := track["track_number"].(float64); ok {
-		t["TRACKNUMBER"] = fmt.Sprintf("%d", int(tn))
+		t.set("TRACKNUMBER", fmt.Sprintf("%d", int(tn)))
 	}
 	if mn, ok := track["media_number"].(float64); ok {
-		t["DISCNUMBER"] = fmt.Sprintf("%d", int(mn))
+		t.set("DISCNUMBER", fmt.Sprintf("%d", int(mn)))
 	}
 	if composer := nestedStr(track, "composer", "name"); composer != "" {
-		t["COMPOSER"] = composer
+		t.set("COMPOSER", composer)
 	}
 	// Copied as Qobuz gives them. PERFORMERS is the whole credits string
 	// ("Name, Role, Role - Name, Role"): it is not split into CONDUCTOR,
 	// LYRICIST and the like, because that would depend on a free-text layout
 	// and its names do not always agree with the structured fields.
-	t["ISRC"] = nestedStr(track, "isrc")
-	t["WORK"] = strings.TrimSpace(nestedStr(track, "work"))
-	t["PERFORMERS"] = nestedStr(track, "performers")
+	t.set("ISRC", nestedStr(track, "isrc"))
+	t.set("WORK", strings.TrimSpace(nestedStr(track, "work")))
+	t.set("PERFORMERS", nestedStr(track, "performers"))
 
 	performer := nestedStr(track, "performer", "name")
 	if isTrack {
@@ -84,37 +124,37 @@ func buildFLACTags(track, album map[string]interface{}, isTrack bool) map[string
 		if performer == "" {
 			performer = nestedStr(album, "artist", "name")
 		}
-		t["ARTIST"] = performer
-		t["GENRE"] = formatGenres(sliceStrings(track, "album", "genres_list"))
-		t["ALBUMARTIST"] = nestedStr(album, "artist", "name")
-		t["TRACKTOTAL"] = fmt.Sprintf("%v", nestedFloat(album, "tracks_count"))
-		t["ALBUM"] = nestedStr(album, "title")
-		t["DATE"] = nestedStr(album, "release_date_original")
-		t["COPYRIGHT"] = formatCopyright(nestedStr(track, "copyright"))
-		t["LABEL"] = nestedStr(album, "label", "name")
+		t.set("ARTIST", performer)
+		t.set("GENRE", formatGenres(sliceStrings(track, "album", "genres_list")))
+		t.set("ALBUMARTIST", nestedStr(album, "artist", "name"))
+		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
+		t.set("ALBUM", nestedStr(album, "title"))
+		t.set("DATE", nestedStr(album, "release_date_original"))
+		t.set("COPYRIGHT", formatCopyright(nestedStr(track, "copyright")))
+		t.set("LABEL", nestedStr(album, "label", "name"))
 	} else {
 		if performer == "" {
 			performer = nestedStr(album, "artist", "name")
 		}
-		t["ARTIST"] = performer
-		t["GENRE"] = formatGenres(sliceStrings(album, "", "genres_list"))
-		t["ALBUMARTIST"] = nestedStr(album, "artist", "name")
-		t["TRACKTOTAL"] = fmt.Sprintf("%v", nestedFloat(album, "tracks_count"))
-		t["ALBUM"], _ = album["title"].(string)
+		t.set("ARTIST", performer)
+		t.set("GENRE", formatGenres(sliceStrings(album, "", "genres_list")))
+		t.set("ALBUMARTIST", nestedStr(album, "artist", "name"))
+		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
+		t.set("ALBUM", nestedStr(album, "title"))
 		if rd, _ := album["release_date_original"].(string); rd != "" {
-			t["DATE"] = rd
+			t.set("DATE", rd)
 		}
-		t["COPYRIGHT"] = formatCopyright(nestedStr(album, "copyright"))
-		t["LABEL"] = nestedStr(album, "label", "name")
+		t.set("COPYRIGHT", formatCopyright(nestedStr(album, "copyright")))
+		t.set("LABEL", nestedStr(album, "label", "name"))
 	}
 
-	t["BARCODE"] = nestedStr(album, "upc")
-	t["RELEASETYPE"] = nestedStr(album, "release_type")
+	t.set("BARCODE", nestedStr(album, "upc"))
+	t.set("RELEASETYPE", nestedStr(album, "release_type"))
 	// As Qobuz sends it: the store in the path is the API's choice (fr-fr
 	// for a GB account), not the account's.
-	t["URL"] = nestedStr(album, "url")
+	t.set("URL", nestedStr(album, "url"))
 	if mc := nestedFloat(album, "media_count"); mc > 0 {
-		t["DISCTOTAL"] = fmt.Sprintf("%d", int(mc))
+		t.set("DISCTOTAL", fmt.Sprintf("%d", int(mc)))
 	}
 
 	return t
@@ -132,7 +172,7 @@ type flacBlock struct {
 // VORBIS_COMMENT block is replaced with tags, and when cover is non-nil the
 // existing PICTURE blocks are replaced with it. A nil cover leaves whatever
 // artwork the file already carries untouched.
-func writeFLACMeta(path string, tags map[string]string, cover []byte) error {
+func writeFLACMeta(path string, tags vorbisTags, cover []byte) error {
 	drop := []byte{typeVorbisComment}
 	if cover != nil {
 		drop = append(drop, typePicture)
@@ -278,23 +318,12 @@ func replaceHead(path string, audioAt int64, head ...[]byte) error {
 	return os.Rename(tmp, path)
 }
 
-func buildVorbisComment(tags map[string]string) []byte {
+func buildVorbisComment(tags vorbisTags) []byte {
 	// vendor string
 	vendor := "qobuz-dl"
 	vendorBytes := []byte(vendor)
 
-	// Sorted by name: a map's order changes from one run to the next, and
-	// the same track must come out as the same bytes. It is also the order
-	// the dry run lists them in.
-	var comments [][]byte
-	for _, k := range slices.Sorted(maps.Keys(tags)) {
-		v := tags[k]
-		if v == "" {
-			continue
-		}
-		entry := strings.ToUpper(k) + "=" + v
-		comments = append(comments, []byte(entry))
-	}
+	comments := tags.lines()
 
 	// Layout: uint32le vendor_length, vendor_string, uint32le count, then each: uint32le len, data
 	size := 4 + len(vendorBytes) + 4

@@ -203,13 +203,17 @@ func (d *Downloader) planTrack(dir string, info, track, album map[string]interfa
 	d.plan.count(func(p *dryPlan) *int { return &p.download })
 	d.dryf("  write   %s", final)
 
-	tags := buildFLACTags(track, album, isTrack)
 	if isMP3 {
-		tags = buildMP3Tags(track, album, isTrack)
-	}
-	for _, k := range slices.Sorted(maps.Keys(tags)) {
-		if tags[k] != "" { // the writers leave empty tags out
-			d.dryf("  tag     %s=%s", k, tags[k])
+		tags := buildMP3Tags(track, album, isTrack)
+		for _, k := range slices.Sorted(maps.Keys(tags)) {
+			if tags[k] != "" { // the writer leaves empty tags out
+				d.dryf("  tag     %s=%s", k, tags[k])
+			}
+		}
+	} else {
+		// One line per value, as the file will hold them.
+		for _, line := range buildFLACTags(track, album, isTrack).lines() {
+			d.dryf("  tag     %s", line)
 		}
 	}
 	if d.Opts.EmbedArt {

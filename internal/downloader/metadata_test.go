@@ -32,7 +32,7 @@ func TestWriteFLACMeta_TagsAndCoverInOnePass(t *testing.T) {
 	}
 
 	cover := []byte("JPEGDATA")
-	if err := writeFLACMeta(tmp, map[string]string{"TITLE": "One Pass"}, cover); err != nil {
+	if err := writeFLACMeta(tmp, vorbisTags{"TITLE": {"One Pass"}}, cover); err != nil {
 		t.Fatalf("writeFLACMeta: %v", err)
 	}
 
@@ -101,12 +101,12 @@ func TestWriteFLACTags_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tags := map[string]string{
-		"TITLE":       "Test Track",
-		"ARTIST":      "Test Artist",
-		"ALBUM":       "Test Album",
-		"TRACKNUMBER": "3",
-		"DATE":        "2024-04-01",
+	tags := vorbisTags{
+		"TITLE":       {"Test Track"},
+		"ARTIST":      {"Test Artist"},
+		"ALBUM":       {"Test Album"},
+		"TRACKNUMBER": {"3"},
+		"DATE":        {"2024-04-01"},
 	}
 	if err := writeFLACMeta(tmp, tags, nil); err != nil {
 		t.Fatalf("writeFLACMeta: %v", err)
@@ -157,7 +157,7 @@ func TestWriteFLACTags_RoundTrip(t *testing.T) {
 func TestWriteFLACTags_NotFLAC(t *testing.T) {
 	tmp := tempFile(t, "*.flac")
 	os.WriteFile(tmp, []byte("not a flac file"), 0644)
-	err := writeFLACMeta(tmp, map[string]string{"TITLE": "x"}, nil)
+	err := writeFLACMeta(tmp, vorbisTags{"TITLE": {"x"}}, nil)
 	if err == nil {
 		t.Error("expected error for non-FLAC file")
 	}
@@ -345,21 +345,14 @@ func TestBuildFLACTags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := buildFLACTags(tt.track, tt.album, tt.isTrack)
-			for k, v := range got {
-				if v == "" {
-					delete(got, k) // the writer leaves empty tags out
+			for _, k := range slices.Sorted(maps.Keys(want)) {
+				if !slices.Equal(got[k], []string{want[k]}) {
+					t.Errorf("tag %s = %q, want %q", k, got[k], want[k])
 				}
 			}
-			if !maps.Equal(got, want) {
-				for _, k := range slices.Sorted(maps.Keys(want)) {
-					if got[k] != want[k] {
-						t.Errorf("tag %s = %q, want %q", k, got[k], want[k])
-					}
-				}
-				for k, v := range got {
-					if _, ok := want[k]; !ok {
-						t.Errorf("unexpected tag %s = %q", k, v)
-					}
+			for k, v := range got {
+				if _, ok := want[k]; !ok {
+					t.Errorf("unexpected tag %s = %q", k, v)
 				}
 			}
 		})
@@ -370,7 +363,7 @@ func TestBuildFLACTags(t *testing.T) {
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
 	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, false)
 	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "PERFORMERS"} {
-		if v := tags[k]; v != "" {
+		if v, ok := tags[k]; ok {
 			t.Errorf("tag %s = %q, want none", k, v)
 		}
 	}
@@ -383,7 +376,7 @@ func TestBuildFLACTags_WithVersion(t *testing.T) {
 		"album":   map[string]interface{}{},
 	}
 	tags := buildFLACTags(track, nil, true)
-	if tags["TITLE"] != "Track (Remastered)" {
+	if !slices.Equal(tags["TITLE"], []string{"Track (Remastered)"}) {
 		t.Errorf("version not appended: %q", tags["TITLE"])
 	}
 }
@@ -743,6 +736,79 @@ func TestTagFLACSkipsOversizedCover(t *testing.T) {
 	}
 }
 
+// vorbisComments decodes a VORBIS_COMMENT block body into its "NAME=value"
+// entries, in the order they are stored.
+func vorbisComments(t *testing.T, data []byte) []string {
+	t.Helper()
+	le := binary.LittleEndian
+	pos := 4 + int(le.Uint32(data)) // vendor
+	n := int(le.Uint32(data[pos:]))
+	pos += 4
+	var out []string
+	for i := 0; i < n; i++ {
+		l := int(le.Uint32(data[pos:]))
+		pos += 4
+		out = append(out, string(data[pos:pos+l]))
+		pos += l
+	}
+	if pos != len(data) {
+		t.Fatalf("%d bytes left after %d comments", len(data)-pos, n)
+	}
+	return out
+}
+
+// A name may repeat: each value is a comment of its own, written whole. The
+// values hold the separators a join would have used and a split would have
+// cut at, and their order is neither alphabetical nor reversed, so sorting
+// them shows too.
+func TestVorbisTagsHoldSeveralValues(t *testing.T) {
+	genres := []string{"Pop/Rock", "Art Songs, Mélodies & Lieder", "Classique→Musique symphonique"}
+	tags := vorbisTags{}
+	tags.set("TITLE", "Sémiramide")
+	tags.set("GENRE", genres...)
+	tags.set("ARTIST", "", "Café", "") // empty values are not comments
+	tags.set("WORK", "", "")           // and a name with none is not a tag
+	tags.set("ALBUM", "First")
+	tags.set("ALBUM", "Second") // set replaces, it does not add
+
+	want := []string{
+		"ALBUM=Second",
+		"ARTIST=Café",
+		"GENRE=Pop/Rock",
+		"GENRE=Art Songs, Mélodies & Lieder",
+		"GENRE=Classique→Musique symphonique",
+		"TITLE=Sémiramide",
+	}
+	if got := tags.lines(); !slices.Equal(got, want) {
+		t.Errorf("lines:\n got %q\nwant %q", got, want)
+	}
+	if _, ok := tags["WORK"]; ok {
+		t.Error("WORK is in the tags with no value")
+	}
+
+	// And they reach the file that way.
+	tmp := tempFile(t, "*.flac")
+	if err := os.WriteFile(tmp, makeFakeFLAC(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFLACMeta(tmp, tags, nil); err != nil {
+		t.Fatal(err)
+	}
+	blocks, _, err := readFLACBlocks(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range blocks {
+		if b.blockType == typeVorbisComment {
+			if got := vorbisComments(t, b.data); !slices.Equal(got, want) {
+				t.Errorf("in the file:\n got %q\nwant %q", got, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no VORBIS_COMMENT block in the file")
+}
+
 // A map's order changes from one run to the next, so the writers sort: the
 // same track must always be tagged with the same bytes.
 func TestTagOrderIsSorted(t *testing.T) {
@@ -773,7 +839,11 @@ func TestTagOrderIsSorted(t *testing.T) {
 	}
 
 	t.Run("flac", func(t *testing.T) {
-		inOrder(t, buildVorbisComment(valued(names)), names, "=")
+		tags := vorbisTags{}
+		for _, k := range names {
+			tags.set(k, "Café")
+		}
+		inOrder(t, buildVorbisComment(tags), names, "=")
 	})
 	t.Run("mp3", func(t *testing.T) {
 		tmp := tempFile(t, "*.mp3")

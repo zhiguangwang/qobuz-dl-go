@@ -85,6 +85,10 @@ Tagging or reading costs what the **metadata** takes up, not the track:
   `<path>.tag` and renames at the end, so a failure halfway does not leave the track truncated.
 - The cover goes as its own chunk, without being copied. A cover over 16 MB is not embedded:
   the FLAC block length is 24 bits and would overflow.
+- FLAC tags are `vorbisTags`, a name with a **list** of values: a Vorbis comment name may
+  repeat, and that is how a player indexes several genres one by one. One value is one
+  comment, written as given: nothing joins values or splits one on a separator
+  (`TestVorbisTagsHoldSeveralValues`). MP3 tags stay one string per frame.
 - `lyrics` stops at the last FLAC block; for MP3, `readID3Frames` reads only
   TIT2/TPE1/TPE2/TALB/TLEN and skips the rest with `Seek`.
 
