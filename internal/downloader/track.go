@@ -272,13 +272,13 @@ func (d *Downloader) downloadAndTag(
 ) error {
 	tmpFile := filepath.Join(dir, fmt.Sprintf(".%02d.tmp", idx))
 	// Each fallback asks strictly below the last quality asked for, and a
-	// link is renewed at most once per track, so the loop ends whatever the
-	// responses claim.
+	// link is renewed and a damaged file fetched again at most once per track,
+	// so the loop ends whatever the responses claim.
 	ceiling := d.Opts.Quality
 	if fid, _ := trackURLDict["format_id"].(float64); fid != 0 {
 		ceiling = min(ceiling, int(fid))
 	}
-	renewed := false
+	renewed, refetched := false, false
 	for {
 		isMP3, finalFile, err := d.trackTarget(dir, trackURLDict, trackMeta, albumMeta, trackFmt)
 		if err != nil {
@@ -292,7 +292,12 @@ func (d *Downloader) downloadAndTag(
 		}
 
 		fileURL, _ := trackURLDict["url"].(string)
-		err = d.downloadWithProgress(ctx, fileURL, tmpFile, bar)
+		// MP3 frames carry no checksum to verify.
+		var check func(string) error
+		if !isMP3 {
+			check = verifyFLAC
+		}
+		err = d.downloadWithProgress(ctx, fileURL, tmpFile, bar, check)
 		if err == nil {
 			err = d.tagAndRename(tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, isMP3)
 			if err != nil {
@@ -305,6 +310,22 @@ func (d *Downloader) downloadAndTag(
 		err = fmt.Errorf("download: %w", err)
 		if ctx.Err() != nil {
 			return err
+		}
+
+		// Damaged bytes say nothing about the quality: a splice or a cut is an
+		// accident of the transfer, so the file is fetched once more. Damaged
+		// twice, the track fails, and never falls back: a lower quality in its
+		// place would hide that something is wrong with the file asked for.
+		if errors.Is(err, errCorruptAudio) {
+			if refetched {
+				return err
+			}
+			refetched = true
+			fmt.Fprintf(d.termOut(), "\033[33mTrack %s arrived damaged, downloading it again: %v\033[0m\n", idStr(trackMeta["id"]), err)
+			if bar != nil {
+				bar.SetCurrent(0)
+			}
+			continue
 		}
 
 		// An expired link says nothing about the quality: renew it at the

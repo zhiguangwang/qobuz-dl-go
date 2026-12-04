@@ -152,7 +152,7 @@ func TestDownloadWithProgress(t *testing.T) {
 				}
 			}
 
-			err := d.downloadWithProgress(ctx, srv.URL+"/a.flac", dest, nil)
+			err := d.downloadWithProgress(ctx, srv.URL+"/a.flac", dest, nil, nil)
 			if !errors.Is(err, c.wantErr) {
 				t.Fatalf("err = %v, want %v", err, c.wantErr)
 			}

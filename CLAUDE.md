@@ -42,6 +42,7 @@ internal/downloader/
   batch.go           downloadTrackBatch: playlist and CSV through the same pipeline
   track.go           one track: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
   transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
+  flaccheck.go       verifyFLAC: frame CRCs, frame numbering and sample count of a download
   metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
   search.go          Search / SearchURLs
   csvbatch.go        csv command
@@ -123,9 +124,17 @@ bubbletea with 6 workers. Guarded by `TestTrackHandleReadSendsNothing`.
   prints and also returns the failures joined with `errors.Join`, because it continues after
   a failure and `dl`/`lucky` exit 0 even if they fail (with `--tui` they are printed when the
   screen closes). Collections return without printing, or it would show twice. Cancelling is
-  not a failure. A track's failure does not bubble up through `downloadAlbum`: under the TUI
-  it goes in its row with `failTrack`, and `skipTrack` gives a row to one that fails before
-  having a bar.
+  not a failure. Under the TUI a track's failure goes in its row with `failTrack`, and
+  `skipTrack` gives a row to one that fails before having a bar.
+- **An album that lacks a track never ends in "Completed".** The line printed when a track
+  fails sits among the bars and the other tracks' lines, and the album then closed in green:
+  a damaged track was easy to miss. `downloadAlbum` now closes with a red `✗ INCOMPLETE`
+  block naming each failed track and its cause (`reportIncomplete`), and returns an
+  `*incompleteError`. The album is not aborted: the other tracks download. The error is
+  **one line** — the `tui` footer has one, and `--tui` prints it once the screen is down —
+  so it carries the tracks and causes itself; under a TUI it is the only form that is seen.
+  A stopped album returns `ctx.Err()` and says neither "Completed" nor "INCOMPLETE"
+  (`TestIntegration_StoppedAlbumIsNeitherCompleteNorFailed`). `dl` still exits 0.
 - Exceptions: `interactive.go` and `oauth.go` (they have the terminal to themselves). They
   are on the allowlist of `TestNoDirectStdoutWrites`, which scans the package. This rule was
   broken eight times before that test existed.
@@ -284,6 +293,38 @@ track**, before dropping quality: previously an expired 24-bit was saved as 16. 
 is what makes the loop terminate: without it, a CDN that always answered 410 would keep it
 alive. If you touch the loop, keep a measure that decreases on every `continue`: the quality
 drops or the renewal is spent (`TestIntegration_ExpiredLinkIsRenewedAtSameQuality`).
+
+### A download is verified before it is tagged
+
+**A byte count that adds up says nothing about the bytes.** A resume spliced at the wrong
+offset, an error page answered with 200, a body cut where no length was announced: all of
+them reached the final name and the DB. And there is nothing from the server to compare
+against (measured 2026-12-04): `track/getFileUrl` carries no checksum or size, the CDN's
+`ETag` is not the MD5 of the file, and Qobuz leaves STREAMINFO's MD5 at zero.
+
+So `verifyFLAC` (`flaccheck.go`) reads the stream's own checksums, without decoding: the
+CRC-8 of every frame header, the CRC-16 of every frame, the frame numbers for gaps, and the
+samples they add up to against STREAMINFO's total. One pass, one buffer, ~410 MB/s.
+
+- A frame does not state its length. Its end is where the running CRC-16 is zero **and**
+  the next header starts (or the file ends). A header there with the wrong number is a
+  failure at once: reading on, the CRC closes again at every later frame, and a missing
+  frame near the end was swallowed into the one before it.
+- It runs inside `downloadWithProgress` (the `check` parameter), before the bar is
+  completed, so a file that fails never shows as done.
+- `errCorruptAudio` → `downloadAndTag` fetches again **once**, from the same link, and
+  says so. Damaged twice, **the track fails: it never falls back to a lower quality**,
+  with or without `--no-fallback`. A fallback there would pass a problem with the file off
+  as a choice of format (decided by the user, 2026-12-04). That "once" is the loop's
+  decreasing measure, as with the link renewal.
+- It says the file is consistent with itself, not that it is the right track. MP3 has no
+  frame checksum and is not checked.
+- It was validated against `flac -t` on real files, on damaged copies and on 15 encoder
+  settings; they agreed everywhere. If you touch the parser, do that again.
+- Tests: `TestVerifyFLAC`, `TestVerifyFLACCatchesAnyDamagedByte` (every offset),
+  `TestParseFrameHeaderRejectsDamage`, `TestVerifyFLACMemoryIndependentOfFileSize`,
+  `TestIntegration_DamagedAudioIsNotKept`. **The fakes serve real frames**
+  (`appendFakeFrame`): audio a test invents has to pass the check too.
 
 ### Pipeline: links ahead, downloads behind
 

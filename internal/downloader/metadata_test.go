@@ -620,9 +620,9 @@ func makeFakeFLAC() []byte {
 	}
 	flac := append([]byte("fLaC"), header...)
 	flac = append(flac, streaminfo...)
-	// minimal fake audio frame
-	flac = append(flac, 0xff, 0xf8, 0x00, 0x00)
-	return flac
+	// One frame with both checksums right: a download is verified before
+	// it is tagged. The zeroed STREAMINFO announces no sample count.
+	return appendFakeFrame(flac, 0, 16, false)
 }
 
 func tempFile(t *testing.T, pattern string) string {

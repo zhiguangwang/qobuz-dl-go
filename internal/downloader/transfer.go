@@ -28,7 +28,11 @@ var errLinkExpired = errors.New("the download link has expired")
 // downloadWithProgress downloads rawURL to dest, updating bar as bytes arrive.
 // It uses the Downloader's shared httpClient and respects the context for
 // cancellation (e.g. Ctrl+C).
-func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest string, bar ProgressBar) error {
+//
+// check, when not nil, is run on the complete file and its error returned: a
+// byte count that adds up says nothing about the bytes. It runs before the
+// bar is completed, so a file that fails it never shows as done.
+func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest string, bar ProgressBar, check func(path string) error) error {
 	var (
 		totalSize   int64 = -1 // full file size, resolved from Content-Length or Content-Range
 		barCredited int64      // bytes already reflected in the bar across all attempts
@@ -130,6 +134,11 @@ func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest stri
 		if copyErr == nil {
 			if totalSize > 0 && written != totalSize {
 				return fmt.Errorf("incomplete download: got %d of %d bytes", written, totalSize)
+			}
+			if check != nil {
+				if err := check(dest); err != nil {
+					return err
+				}
 			}
 			finalizeBar(bar, totalSize, written)
 			return nil

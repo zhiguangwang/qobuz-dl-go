@@ -28,6 +28,24 @@ type trackJob struct {
 type readyJob struct {
 	trackJob
 	trackURL map[string]interface{}
+	slot     int // where the job's outcome goes: its position among the jobs
+}
+
+// trackFailure is a track of an album that was not downloaded, and why.
+type trackFailure struct {
+	track map[string]interface{}
+	err   error
+}
+
+// incompleteError is an album that finished without some of its tracks.
+type incompleteError struct {
+	title          string
+	failed, tracks int
+	detail         string // each failed track and its cause, on one line
+}
+
+func (e *incompleteError) Error() string {
+	return fmt.Sprintf("%q is incomplete, %d of %d tracks failed: %s", e.title, e.failed, e.tracks, e.detail)
 }
 
 func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string) error {
@@ -99,14 +117,43 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	p := d.newProgress(ctx)
 	restore := d.withBars(p)
 	jobs := d.collectTrackJobs(p, rawItems, albumDir, digits, meta, trackFmt, isMP3)
-	d.runTrackJobs(ctx, jobs, meta, trackFmt, asked)
+	failures := d.runTrackJobs(ctx, jobs, meta, trackFmt, asked)
 	if p != nil {
 		p.Wait()
 	}
 	restore()
 
+	// A stopped album is neither complete nor failed, and must not say
+	// "Completed" either.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(failures) > 0 {
+		return d.reportIncomplete(title, len(rawItems), failures)
+	}
 	fmt.Fprintf(d.termOut(), "\033[32m✓  Completed: %s\033[0m\n\n", title)
 	return nil
+}
+
+// reportIncomplete closes an album some of whose tracks failed. Each failure
+// was printed as it happened, but among the bars and the other tracks' lines
+// it was easy to miss, and the album then ended in a green "Completed". So
+// the album ends in red instead, naming every track it lacks, and the same
+// goes back as an error: that is what reaches the user under the TUI, where
+// nothing printed here is seen, and at the end of a run of many albums.
+func (d *Downloader) reportIncomplete(title string, tracks int, failures []trackFailure) error {
+	w := d.termOut()
+	fmt.Fprintf(w, "\033[1;31m✗  INCOMPLETE: %s — %d of %d tracks failed\033[0m\n", title, len(failures), tracks)
+	parts := make([]string, len(failures))
+	for i, f := range failures {
+		name := fmt.Sprintf("%d. %s", int(nestedFloat(f.track, "track_number")), getTitle(f.track))
+		fmt.Fprintf(w, "\033[31m     %s: %v\033[0m\n", name, f.err)
+		parts[i] = fmt.Sprintf("%s (%v)", name, f.err)
+	}
+	fmt.Fprintln(w)
+	// One line: the TUI's footer has a single one, and a run's errors are
+	// joined one per line.
+	return &incompleteError{title, len(failures), tracks, strings.Join(parts, "; ")}
 }
 
 // shouldSkipAlbum applies the early validation gates (streamable flag and the
@@ -240,27 +287,44 @@ func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, a
 //
 // Cancellation stops the resolver and keeps the workers from starting
 // anything new; in-flight downloads observe ctx via downloadAndTag.
-func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map[string]interface{}, trackFmt string, asked urlAnswers) {
+//
+// It returns the tracks that failed, in album order. Each job's outcome is
+// written to its own slot by one goroutine — the resolver for a track that
+// gets no link, the worker it was handed to otherwise — and read once the
+// workers are done, which is after the resolver closed ready.
+func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map[string]interface{}, trackFmt string, asked urlAnswers) []trackFailure {
+	outcome := make([]error, len(jobs))
 	ready := make(chan readyJob, d.Opts.Workers)
-	go d.resolveLinks(ctx, jobs, asked, ready)
+	go d.resolveLinks(ctx, jobs, asked, ready, outcome)
 
 	var wg sync.WaitGroup
 	for range d.Opts.Workers {
 		wg.Go(func() {
 			for j := range ready {
-				d.downloadJob(ctx, j, meta, trackFmt)
+				outcome[j.slot] = d.downloadJob(ctx, j, meta, trackFmt)
 			}
 		})
 	}
 	wg.Wait()
+
+	// After a cancel these are the tracks cut short, not failures: the
+	// caller looks at ctx first.
+	var failures []trackFailure
+	for i, err := range outcome {
+		if err != nil {
+			failures = append(failures, trackFailure{jobs[i].track, err})
+		}
+	}
+	return failures
 }
 
 // resolveLinks is the pipeline's first stage. It hands on each job with its
-// link and its directory, and reports the ones that get neither. It closes
-// ready when it is done or ctx is cancelled.
-func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked urlAnswers, ready chan<- readyJob) {
+// link and its directory, and reports the ones that get neither, leaving
+// why in their slot of outcome. It closes ready when it is done or ctx is
+// cancelled.
+func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked urlAnswers, ready chan<- readyJob, outcome []error) {
 	defer close(ready)
-	for _, j := range jobs {
+	for i, j := range jobs {
 		info, err := asked.fileURL(ctx, d, j.trackID)
 		if ctx.Err() != nil {
 			return // stopping is not a failure to report
@@ -272,27 +336,30 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 		}
 		if err != nil {
 			d.skipTrack(j, err)
+			outcome[i] = err
 			continue
 		}
 		select {
-		case ready <- readyJob{j, info}:
+		case ready <- readyJob{j, info, i}:
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-// downloadJob is the pipeline's second stage, run by each worker.
-func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[string]interface{}, trackFmt string) {
+// downloadJob is the pipeline's second stage, run by each worker. It returns
+// why the track was not downloaded, if it was not.
+func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[string]interface{}, trackFmt string) error {
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	if err := d.downloadAndTag(ctx, j.trackDir, j.idx, j.trackURL, j.track, meta, false, trackFmt, j.bar); err != nil {
 		d.failTrack(j.bar, j.trackID, err)
 		fmt.Fprintf(d.termOut(), "\033[31mTrack %s failed: %v. Skipping...\033[0m\n", j.trackID, err)
-		return
+		return err
 	}
 	d.recordDownloaded(j.trackID)
+	return nil
 }
 
 // skipTrack reports a track that failed before its download started. Under the

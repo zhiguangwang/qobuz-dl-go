@@ -3,6 +3,7 @@ package downloader
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,6 +93,7 @@ type fakeQobuz struct {
 	seenURLs   []string
 	fileReqs   []string    // "trackID@format_id" of every track/getFileUrl request
 	gone       map[int]int // track ID → audio requests still to answer 410 Gone, as for an expired link
+	damaged    map[int]int // track ID → audio responses still to send whole but with one byte wrong
 }
 
 func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
@@ -103,6 +105,7 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 		zeroRateFor:  map[int]bool{},
 		degraded:     map[int]string{},
 		gone:         map[int]int{},
+		damaged:      map[int]int{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api.json/0.2/album/get", q.handleAlbumGet)
@@ -284,6 +287,10 @@ func (q *fakeQobuz) handleAudio(w http.ResponseWriter, r *http.Request) {
 	if expired {
 		q.gone[n]--
 	}
+	damaged := !expired && q.damaged[n] > 0
+	if damaged {
+		q.damaged[n]--
+	}
 	q.mu.Unlock()
 	if expired {
 		http.Error(w, "Gone", http.StatusGone)
@@ -300,6 +307,9 @@ func (q *fakeQobuz) handleAudio(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, ".mp3") {
 		body, ctype = makeFakeMP3(), "audio/mpeg"
 	}
+	if damaged {
+		body[len(body)-3] ^= 0x01 // inside the audio; the length still adds up
+	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Content-Length", fmt.Sprint(int64(len(body))+q.audioPad))
 	if strings.Contains(r.URL.Path, "/cut/") {
@@ -308,24 +318,52 @@ func (q *fakeQobuz) handleAudio(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Write(body)
 	// Streamed from one small buffer so the server's own allocations stay
-	// out of the client's memory numbers.
-	pad := make([]byte, 32<<10)
+	// out of the client's memory numbers. The padding is more frames, each
+	// numbered after the last: the client checks them all.
+	const frameSize = 32 << 10
+	var frame []byte
 	start, sent := time.Now(), int64(0)
-	for n := q.audioPad; n > 0; n -= int64(len(pad)) {
-		k := min(n, int64(len(pad)))
-		w.Write(pad[:k])
+	for left, number := q.audioPad, uint64(1); left > 0; number++ {
+		k := int64(frameSize)
+		if left < 2*frameSize {
+			k = left // the last frame takes what is left, never a stub
+		}
+		left -= k
+		if ctype == "audio/flac" {
+			frame = appendFakeFrame(frame[:0], number, int(k), false)
+		} else {
+			frame = append(frame[:0], make([]byte, k)...)
+		}
 		if q.audioRate > 0 {
 			// Paced against the start, not chunk by chunk, so sleep
-			// granularity does not drift the rate.
+			// granularity does not drift the rate. Each chunk leaves when
+			// the rate would have delivered it, so the response ends with
+			// its last byte: sleeping after it kept this handler in flight
+			// while the client, done, was already asking for the next file.
 			sent += k
 			time.Sleep(time.Until(start.Add(time.Duration(sent * int64(time.Second) / q.audioRate))))
 		}
+		w.Write(frame)
 	}
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+// wantFailedTracks checks how an album download ended: with no error when
+// every track arrived, and with an incompleteError counting the ones that
+// did not otherwise. Any other error is the album itself failing.
+func wantFailedTracks(t *testing.T, err error, want int) {
+	t.Helper()
+	var inc *incompleteError
+	switch {
+	case err == nil && want == 0:
+	case errors.As(err, &inc) && inc.failed == want:
+	default:
+		t.Fatalf("downloadAlbum: %v, want %d failed tracks", err, want)
+	}
 }
 
 // newTestDownloader wires a Downloader to the fake server. opts is applied on
@@ -483,9 +521,8 @@ func TestIntegration_SkipsUnavailableTracks(t *testing.T) {
 		o.NoCover = true
 	})
 
-	if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
-		t.Fatalf("downloadAlbum: %v", err)
-	}
+	// The album goes on without them, and ends saying it lacks two tracks.
+	wantFailedTracks(t, d.downloadAlbum(context.Background(), "alb1", dir), 2)
 
 	want := []string{"Test Artist - Test Album/1. First Song.flac"}
 	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -533,9 +570,7 @@ func TestIntegration_FallbackOnDegradedResponse(t *testing.T) {
 				o.NoCover = true
 			})
 			d.retryDelay = time.Millisecond
-			if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
-				t.Fatalf("downloadAlbum: %v", err)
-			}
+			wantFailedTracks(t, d.downloadAlbum(context.Background(), "alb1", dir), len(all)-len(c.want))
 			if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(c.want, "\n") {
 				t.Errorf("files = %v, want %v", got, c.want)
 			}
@@ -565,9 +600,7 @@ func TestIntegration_FailureReachesRedirectedStdout(t *testing.T) {
 	var err error
 	got := captureStdout(t, func() { err = d.downloadAlbum(context.Background(), "alb1", dir) })
 
-	if err != nil {
-		t.Fatalf("downloadAlbum: %v", err)
-	}
+	wantFailedTracks(t, err, 1)
 	if !strings.Contains(got, "(track 102)") {
 		t.Errorf("the failure of track 102 never reached stdout:\n%s", got)
 	}
@@ -781,6 +814,40 @@ func TestIntegration_CancelledContext(t *testing.T) {
 	for _, f := range relFiles(t, dir) {
 		if strings.HasSuffix(f, ".flac") || strings.Contains(f, ".tmp") {
 			t.Errorf("cancelled run left %s on disk", f)
+		}
+	}
+}
+
+// Stopping an album half way is not a failure of its tracks, and it is not
+// a finished album either: it used to end in a green "Completed".
+func TestIntegration_StoppedAlbumIsNeitherCompleteNorFailed(t *testing.T) {
+	q := newFakeQobuz(t, threeTracks())
+	q.audioPad, q.audioRate = 256<<10, 256<<10 // a second per track
+	d, dir := newTestDownloader(t, q, func(o *Options) { o.NoCover = true })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for q.firstAudio.Load() == 0 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		cancel() // with the downloads under way
+	}()
+
+	var err error
+	out := captureStdout(t, func() { err = d.downloadAlbum(ctx, "alb1", dir) })
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("downloadAlbum = %v, want context.Canceled", err)
+	}
+	for _, word := range []string{"Completed", "INCOMPLETE"} {
+		if strings.Contains(out, word) {
+			t.Errorf("a stopped album was announced as %q:\n%s", word, out)
+		}
+	}
+	for _, f := range relFiles(t, dir) {
+		if strings.HasSuffix(f, ".flac") || strings.Contains(f, ".tmp") {
+			t.Errorf("stopped run left %s on disk", f)
 		}
 	}
 }
@@ -1038,7 +1105,10 @@ func TestIntegration_FolderFormatSurvivesUnresolvableTrack(t *testing.T) {
 					c.break_(q, o)
 				}
 			})
-			if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+			// Several of these albums end without a track; the folder they
+			// are put in is what is under test.
+			var inc *incompleteError
+			if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil && !errors.As(err, &inc) {
 				t.Fatalf("downloadAlbum: %v", err)
 			}
 
@@ -1142,10 +1212,12 @@ func TestIntegration_ExpiredLinkIsRenewedAtSameQuality(t *testing.T) {
 				o.QualityFallback = c.fallback
 				o.NoCover = true
 			})
+			failed := 0
+			if c.wantFile == "" {
+				failed = 1
+			}
 			captureStdout(t, func() {
-				if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
-					t.Fatalf("downloadAlbum: %v", err)
-				}
+				wantFailedTracks(t, d.downloadAlbum(context.Background(), "alb1", dir), failed)
 			})
 
 			var reqs []string
@@ -1166,6 +1238,115 @@ func TestIntegration_ExpiredLinkIsRenewedAtSameQuality(t *testing.T) {
 			}
 			if got != c.wantFile {
 				t.Errorf("track 103 on disk = %q, want %q", got, c.wantFile)
+			}
+		})
+	}
+}
+
+// A file can arrive whole by the byte count and still be wrong: a resume
+// spliced at the wrong place, an error page, a body cut where no length was
+// announced. Nothing downstream looked, so it was tagged, named and recorded
+// as downloaded. The frames carry their own checksums: a file that fails
+// them is fetched again once, from the same link. Damaged twice, the track
+// fails and says why: no lower quality is tried in its place, which would
+// pass a problem with the file off as a choice of format.
+func TestIntegration_DamagedAudioIsNotKept(t *testing.T) {
+	cases := []struct {
+		name      string
+		damaged   int // audio responses for track 103 sent with a byte wrong
+		fallback  bool
+		wantReqs  []string // track/getFileUrl requests for track 103, in order
+		wantAudio int      // audio requests for track 103
+		wantFile  string   // the track's file afterwards; "" = none
+	}{
+		{"fetched again", 1, true, []string{"103@7"}, 2, "3. Song 3.flac"},
+		{"fetched again without fallback", 1, false, []string{"103@7"}, 2, "3. Song 3.flac"},
+		{"damaged twice: it fails", 2, false, []string{"103@7"}, 2, ""},
+		{"damaged twice: no fallback hides it", 2, true, []string{"103@7"}, 2, ""},
+		{"always damaged: the loop still ends", 100, true, []string{"103@7"}, 2, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, benchTracks(3))
+			q.damaged[103] = c.damaged
+			d, dir := newTestDownloader(t, q, func(o *Options) {
+				o.Quality = 7
+				o.QualityFallback = c.fallback
+				o.NoCover = true
+				o.NoDB = false
+				o.DBPath = filepath.Join(t.TempDir(), "db")
+			})
+			var err error
+			out := captureStdout(t, func() { err = d.downloadAlbum(context.Background(), "alb1", dir) })
+			// The album cannot end as if nothing had happened: in red where
+			// the green "Completed" would be, naming the track and the cause,
+			// and as the error that reaches the TUI and the end of the run.
+			if c.wantFile == "" {
+				wantFailedTracks(t, err, 1)
+				for _, want := range []string{
+					"INCOMPLETE: Test Album — 1 of 3 tracks failed",
+					"3. Song 3: download: the audio failed its integrity check",
+				} {
+					if !strings.Contains(out, want) {
+						t.Errorf("the album's ending lacks %q:\n%s", want, out)
+					}
+				}
+				if !strings.Contains(err.Error(), "3. Song 3 (download: the audio failed its integrity check") {
+					t.Errorf("the error does not name the track and the cause: %v", err)
+				}
+				if strings.Contains(err.Error(), "\n") {
+					t.Errorf("the error takes more than the one line the TUI has: %q", err)
+				}
+			} else {
+				wantFailedTracks(t, err, 0)
+			}
+			if completed := strings.Contains(out, "Completed: Test Album"); completed != (c.wantFile != "") {
+				t.Errorf("album announced as completed = %v, with %q on disk:\n%s", completed, c.wantFile, out)
+			}
+			// The user is told both times, and told what failed.
+			if !strings.Contains(out, "Track 103 arrived damaged, downloading it again") {
+				t.Errorf("the second download was not announced:\n%s", out)
+			}
+			if failed := strings.Contains(out, "Track 103 failed: download: the audio failed its integrity check"); failed != (c.wantFile == "") {
+				t.Errorf("failure reported = %v, with %q on disk:\n%s", failed, c.wantFile, out)
+			}
+			if strings.Contains(out, "Quality fallback") {
+				t.Errorf("a damaged file led to a quality fallback:\n%s", out)
+			}
+
+			var reqs []string
+			for _, r := range q.fileReqs {
+				if strings.HasPrefix(r, "103@") {
+					reqs = append(reqs, r)
+				}
+			}
+			if !slices.Equal(reqs, c.wantReqs) {
+				t.Errorf("getFileUrl for track 103 = %v, want %v", reqs, c.wantReqs)
+			}
+			if got := q.count("/103.flac") + q.count("/103.mp3"); got != c.wantAudio {
+				t.Errorf("track 103's audio was requested %d times, want %d", got, c.wantAudio)
+			}
+
+			var got string
+			for _, f := range relFiles(t, dir) {
+				if strings.Contains(f, ".tmp") {
+					t.Errorf("temporary file left behind: %s", f)
+				}
+				if base := path.Base(f); strings.HasPrefix(base, "3.") {
+					got = base
+				}
+				// Whatever was kept is sound, tags and all.
+				if strings.HasSuffix(f, ".flac") {
+					if err := verifyFLAC(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+						t.Errorf("%s was kept: %v", f, err)
+					}
+				}
+			}
+			if got != c.wantFile {
+				t.Errorf("track 103 on disk = %q, want %q", got, c.wantFile)
+			}
+			if recorded := d.db.has("103"); recorded != (c.wantFile != "") {
+				t.Errorf("track 103 recorded as downloaded = %v, with %q on disk", recorded, c.wantFile)
 			}
 		})
 	}
@@ -1193,9 +1374,7 @@ func TestIntegration_RenameFailureIsNotRecorded(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0755) })
 
-	if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
-		t.Fatalf("downloadAlbum: %v", err)
-	}
+	wantFailedTracks(t, d.downloadAlbum(context.Background(), "alb1", dir), 1)
 
 	if d.db.has("101") {
 		t.Error("the track was recorded as downloaded")
