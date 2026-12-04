@@ -122,9 +122,16 @@ func albumArtists(album map[string]interface{}) []string {
 // GENRE, broadest first, as resolveGenres returned them for the album: they
 // are not in the metadata, which names only the album's own genre.
 func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack bool) vorbisTags {
-	t := vorbisTags{}
-	t.set("GENRE", genres...)
+	// A lone track carries its album inside it, and its copyright on itself.
+	copyright := nestedStr(album, "copyright")
+	if isTrack {
+		album, _ = track["album"].(map[string]interface{})
+		copyright = nestedStr(track, "copyright")
+	}
 
+	t := vorbisTags{}
+
+	// The track.
 	t.set("TITLE", getTitle(track))
 	if tn, ok := track["track_number"].(float64); ok {
 		t.set("TRACKNUMBER", fmt.Sprintf("%d", int(tn)))
@@ -132,9 +139,12 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 	if mn, ok := track["media_number"].(float64); ok {
 		t.set("DISCNUMBER", fmt.Sprintf("%d", int(mn)))
 	}
-	if composer := nestedStr(track, "composer", "name"); composer != "" {
-		t.set("COMPOSER", composer)
+	artist := nestedStr(track, "performer", "name")
+	if artist == "" {
+		artist = nestedStr(album, "artist", "name")
 	}
+	t.set("ARTIST", artist)
+	t.set("COMPOSER", nestedStr(track, "composer", "name"))
 	// Copied as Qobuz gives them. PERFORMERS is the whole credits string
 	// ("Name, Role, Role - Name, Role"): it is not split into CONDUCTOR,
 	// LYRICIST and the like, because that would depend on a free-text layout
@@ -143,43 +153,22 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 	t.set("WORK", strings.TrimSpace(nestedStr(track, "work")))
 	t.set("PERFORMERS", nestedStr(track, "performers"))
 
-	performer := nestedStr(track, "performer", "name")
-	if isTrack {
-		// A lone track carries its album inside it.
-		album, _ = track["album"].(map[string]interface{})
-		if performer == "" {
-			performer = nestedStr(album, "artist", "name")
-		}
-		t.set("ARTIST", performer)
-		t.set("ALBUMARTIST", albumArtists(album)...)
-		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
-		t.set("ALBUM", nestedStr(album, "title"))
-		t.set("DATE", nestedStr(album, "release_date_original"))
-		t.set("COPYRIGHT", formatCopyright(nestedStr(track, "copyright")))
-		t.set("LABEL", nestedStr(album, "label", "name"))
-	} else {
-		if performer == "" {
-			performer = nestedStr(album, "artist", "name")
-		}
-		t.set("ARTIST", performer)
-		t.set("ALBUMARTIST", albumArtists(album)...)
-		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
-		t.set("ALBUM", nestedStr(album, "title"))
-		if rd, _ := album["release_date_original"].(string); rd != "" {
-			t.set("DATE", rd)
-		}
-		t.set("COPYRIGHT", formatCopyright(nestedStr(album, "copyright")))
-		t.set("LABEL", nestedStr(album, "label", "name"))
+	// The album.
+	t.set("ALBUM", nestedStr(album, "title"))
+	t.set("ALBUMARTIST", albumArtists(album)...)
+	t.set("GENRE", genres...)
+	t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
+	if mc := nestedFloat(album, "media_count"); mc > 0 {
+		t.set("DISCTOTAL", fmt.Sprintf("%d", int(mc)))
 	}
-
+	t.set("DATE", nestedStr(album, "release_date_original"))
+	t.set("COPYRIGHT", formatCopyright(copyright))
+	t.set("LABEL", nestedStr(album, "label", "name"))
 	t.set("BARCODE", nestedStr(album, "upc"))
 	t.set("RELEASETYPE", nestedStr(album, "release_type"))
 	// As Qobuz sends it: the store in the path is the API's choice (fr-fr
 	// for a GB account), not the account's.
 	t.set("URL", nestedStr(album, "url"))
-	if mc := nestedFloat(album, "media_count"); mc > 0 {
-		t.set("DISCTOTAL", fmt.Sprintf("%d", int(mc)))
-	}
 
 	return t
 }

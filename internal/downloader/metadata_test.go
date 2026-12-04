@@ -414,6 +414,37 @@ func TestBuildFLACTags_AlbumArtists(t *testing.T) {
 	}
 }
 
+// The two ways buildFLACTags is called differ in where the album is and in
+// whose copyright is written: the album's for an album download, the track's
+// own for a lone track.
+func TestBuildFLACTags_AlbumAndCopyrightSource(t *testing.T) {
+	track := map[string]interface{}{
+		"title":     "x",
+		"copyright": "(P) 1999 Track",
+		"album":     map[string]interface{}{"title": "Inside", "copyright": "(P) 1999 Inside"},
+	}
+	given := map[string]interface{}{"title": "Given", "copyright": "(P) 1999 Given"}
+	tests := []struct {
+		name                 string
+		isTrack              bool
+		wantAlbum, wantRight string
+	}{
+		{"album download", false, "Given", "\u2117 1999 Given"},
+		{"lone track", true, "Inside", "\u2117 1999 Track"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildFLACTags(track, given, nil, tt.isTrack)
+			if !slices.Equal(got["ALBUM"], []string{tt.wantAlbum}) {
+				t.Errorf("ALBUM = %q, want %q", got["ALBUM"], tt.wantAlbum)
+			}
+			if !slices.Equal(got["COPYRIGHT"], []string{tt.wantRight}) {
+				t.Errorf("COPYRIGHT = %q, want %q", got["COPYRIGHT"], tt.wantRight)
+			}
+		})
+	}
+}
+
 // A field Qobuz does not send must not become an empty or zero tag.
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
 	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, nil, false)
