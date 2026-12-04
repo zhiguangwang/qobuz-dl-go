@@ -407,7 +407,7 @@ func (d *Downloader) tagAndRename(tmpFile, dir, finalFile string, trackMeta, alb
 	if isMP3 {
 		err = tagMP3(tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, d.Opts.EmbedArt)
 	} else {
-		err = tagFLAC(d.termOut(), tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, d.Opts.EmbedArt)
+		err = tagFLAC(d.termOut(), vendorString(d.Opts.Version), tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, d.Opts.EmbedArt)
 	}
 	if err != nil {
 		fmt.Fprintf(d.termOut(), "\033[31mWarning: could not tag %s: %v\033[0m\n", filepath.Base(finalFile), err)

@@ -57,6 +57,9 @@ type Options struct {
 	// DryRun looks everything up and prints what would be written, without
 	// downloading audio or extras and without touching the disk. See dryrun.go.
 	DryRun bool
+	// Version is the program's version, written to the vendor string of every
+	// FLAC tagged. See vendorString.
+	Version string
 }
 
 // ProgressBar is the per-track progress sink. *mpb.Bar satisfies it natively;

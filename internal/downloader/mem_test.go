@@ -97,7 +97,7 @@ func TestTaggingMemoryIndependentOfTrackSize(t *testing.T) {
 		tag  func(tmp, dir, final string) error
 	}{
 		{"flac", makeFakeFLAC(), func(tmp, dir, final string) error {
-			return tagFLAC(io.Discard, tmp, dir, final, tags, tags, nil, false, true)
+			return tagFLAC(io.Discard, vendorName, tmp, dir, final, tags, tags, nil, false, true)
 		}},
 		{"mp3", makeFakeMP3(), func(tmp, dir, final string) error {
 			return tagMP3(tmp, dir, final, tags, tags, false, true)
@@ -138,7 +138,7 @@ func BenchmarkMemTagFLAC(b *testing.B) {
 		os.Remove(final)
 		writeBigAudio(b, tmp, makeFakeFLAC(), trackSize)
 		b.StartTimer()
-		if err := tagFLAC(os.Stderr, tmp, dir, final, tags, tags, nil, false, true); err != nil {
+		if err := tagFLAC(os.Stderr, vendorName, tmp, dir, final, tags, tags, nil, false, true); err != nil {
 			b.Fatal(err)
 		}
 	}

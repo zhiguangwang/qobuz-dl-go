@@ -177,7 +177,7 @@ func BenchmarkMicroFLACTags(b *testing.B) {
 	track, album := benchTrackMeta(), benchAlbumMeta()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = buildVorbisComment(buildFLACTags(track, album, []string{"Classical", "Symphonic Music", "Overtures"}, false))
+		_ = buildVorbisComment(vendorName, buildFLACTags(track, album, []string{"Classical", "Symphonic Music", "Overtures"}, false))
 	}
 }
 

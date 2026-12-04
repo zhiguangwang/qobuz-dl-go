@@ -115,7 +115,7 @@ func main() {
 	args := parseArgs(fs, os.Args[1:])
 
 	if showVer {
-		fmt.Println("qobuz-dl", buildVersion())
+		fmt.Println("qobuz-dl-go", buildVersion())
 		return
 	}
 
@@ -256,7 +256,7 @@ func enableDebugLog(path string) {
 	if err != nil {
 		fatalf("--debug: %v", err)
 	}
-	fmt.Fprintf(f, "qobuz-dl %s HTTP debug log. Tokens, keys and signatures are replaced with REDACTED.\n\n", buildVersion())
+	fmt.Fprintf(f, "qobuz-dl-go %s HTTP debug log. Tokens, keys and signatures are replaced with REDACTED.\n\n", buildVersion())
 	httplog.Enable(f)
 	fmt.Fprintf(os.Stderr, "\033[33mLogging HTTP traffic to %s\033[0m\n", path)
 }

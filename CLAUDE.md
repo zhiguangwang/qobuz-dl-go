@@ -446,6 +446,25 @@ track and a lone track its own, so one track was tagged two ways.
   tag holds an album-level notice and no player reads this one; it is for tag viewers.
 - FLAC only: `TCOP` is as it was. Test: `TestBuildFLACTags_Copyrights`.
 
+### The vendor string names the version that tagged the file
+
+The tags have changed meaning several times (`PERFORMERS` → `DESCRIPTION`, `BARCODE` →
+`UPC`, one `GENRE` per level), and nothing in a file said which rules it was tagged under.
+The vendor string of the `VORBIS_COMMENT` block is now `qobuz-dl-go <version>` (it was
+`qobuz-dl`, which is also the Python original): `metaflac --show-vendor-tag` finds the
+files that predate a change.
+
+- **The block is ours to name**: the files Qobuz serves have `STREAMINFO` and `SEEKTABLE`
+  and no `VORBIS_COMMENT` at all (measured 2026-12-04 on 12 tracks, 16 and 24 bit), so no
+  encoder's string is being replaced.
+- The version is `main`'s `buildVersion()`, passed as `Options.Version`; `vendorString`
+  builds the string, and it is a parameter down to `buildVorbisComment`, like `genres`.
+  Without a version (tests, a `Downloader` built elsewhere) it is `qobuz-dl-go` alone.
+- **`--version` prints the same string**, `qobuz-dl-go <version>`, and the `--debug` log
+  opens with it. The binary, the commands in the usage and the config folder are still
+  `qobuz-dl`. A build from a working tree says e.g. `v1.6.1-40-g06a0718-dirty` in both.
+- FLAC only: ID3 has no such field. Test: `TestIntegration_VendorNamesTheVersion`.
+
 ### Pipeline: links ahead, downloads behind
 
 Album (`runTrackJobs`), playlist and CSV (`downloadTrackBatch`) are the same pipeline:

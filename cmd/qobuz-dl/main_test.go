@@ -109,9 +109,11 @@ func TestVersionFlagPrintsAVersion(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	got := strings.TrimSpace(strings.TrimPrefix(out, "qobuz-dl"))
-	if got == "" || got == "(devel)" {
-		t.Errorf("--version printed %q, want a version", out)
+	// The same name as the vendor string of a tagged FLAC, which carries
+	// this version: one program should not go by two names.
+	got, ok := strings.CutPrefix(strings.TrimSpace(out), "qobuz-dl-go ")
+	if !ok || got == "" || got == "(devel)" {
+		t.Errorf("--version printed %q, want \"qobuz-dl-go <version>\"", out)
 	}
 }
 

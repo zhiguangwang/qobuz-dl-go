@@ -35,7 +35,7 @@ const (
 // w is where the missing-cover warning goes. It must be the downloader's
 // termOut(), never os.Stdout: this runs from the worker pool with progress
 // bars live, and under the TUI nothing may reach the terminal at all.
-func tagFLAC(w io.Writer, tmpFile, coverDir, finalFile string, track, album map[string]interface{}, genres []string, isTrack, embedArt bool) error {
+func tagFLAC(w io.Writer, vendor, tmpFile, coverDir, finalFile string, track, album map[string]interface{}, genres []string, isTrack, embedArt bool) error {
 	var cover []byte
 	if embedArt {
 		var err error
@@ -50,7 +50,7 @@ func tagFLAC(w io.Writer, tmpFile, coverDir, finalFile string, track, album map[
 			fmt.Fprintf(w, "\033[33mWarning: could not embed cover: %v\033[0m\n", err)
 		}
 	}
-	if err := writeFLACMeta(tmpFile, buildFLACTags(track, album, genres, isTrack), cover); err != nil {
+	if err := writeFLACMeta(tmpFile, vendor, buildFLACTags(track, album, genres, isTrack), cover); err != nil {
 		return err
 	}
 	return os.Rename(tmpFile, finalFile)
@@ -186,10 +186,10 @@ type flacBlock struct {
 }
 
 // writeFLACMeta rewrites the metadata of a FLAC file in one pass: the
-// VORBIS_COMMENT block is replaced with tags, and when cover is non-nil the
-// existing PICTURE blocks are replaced with it. A nil cover leaves whatever
-// artwork the file already carries untouched.
-func writeFLACMeta(path string, tags vorbisTags, cover []byte) error {
+// VORBIS_COMMENT block is replaced with one holding vendor and tags, and when
+// cover is non-nil the existing PICTURE blocks are replaced with it. A nil
+// cover leaves whatever artwork the file already carries untouched.
+func writeFLACMeta(path, vendor string, tags vorbisTags, cover []byte) error {
 	drop := []byte{typeVorbisComment}
 	if cover != nil {
 		drop = append(drop, typePicture)
@@ -200,7 +200,7 @@ func writeFLACMeta(path string, tags vorbisTags, cover []byte) error {
 	}
 
 	// Vorbis Comment belongs right after STREAMINFO; without one, it goes last.
-	vc := flacBlock{blockType: typeVorbisComment, data: buildVorbisComment(tags)}
+	vc := flacBlock{blockType: typeVorbisComment, data: buildVorbisComment(vendor, tags)}
 	if i := slices.IndexFunc(blocks, func(b flacBlock) bool { return b.blockType == typeStreamInfo }); i >= 0 {
 		blocks = slices.Insert(blocks, i+1, vc)
 	} else {
@@ -335,9 +335,23 @@ func replaceHead(path string, audioAt int64, head ...[]byte) error {
 	return os.Rename(tmp, path)
 }
 
-func buildVorbisComment(tags vorbisTags) []byte {
-	// vendor string
-	vendor := "qobuz-dl"
+// vendorName opens the vendor string of every VORBIS_COMMENT block we write.
+// Not "qobuz-dl": that is the Python original, which tags differently.
+const vendorName = "qobuz-dl-go"
+
+// vendorString is what a FLAC says wrote its tags: the program and its
+// version, so that a library can be searched for the files tagged before a
+// change to the tags (metaflac --show-vendor-tag). The block is ours to name:
+// the files Qobuz serves have no VORBIS_COMMENT at all (measured 2026-12-04).
+// Without a version it is the name alone.
+func vendorString(version string) string {
+	if version == "" {
+		return vendorName
+	}
+	return vendorName + " " + version
+}
+
+func buildVorbisComment(vendor string, tags vorbisTags) []byte {
 	vendorBytes := []byte(vendor)
 
 	comments := tags.lines()

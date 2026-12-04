@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"maps"
 	"os"
@@ -32,7 +33,7 @@ func TestWriteFLACMeta_TagsAndCoverInOnePass(t *testing.T) {
 	}
 
 	cover := []byte("JPEGDATA")
-	if err := writeFLACMeta(tmp, vorbisTags{"TITLE": {"One Pass"}}, cover); err != nil {
+	if err := writeFLACMeta(tmp, vendorName, vorbisTags{"TITLE": {"One Pass"}}, cover); err != nil {
 		t.Fatalf("writeFLACMeta: %v", err)
 	}
 
@@ -108,7 +109,7 @@ func TestWriteFLACTags_RoundTrip(t *testing.T) {
 		"TRACKNUMBER": {"3"},
 		"DATE":        {"2024-04-01"},
 	}
-	if err := writeFLACMeta(tmp, tags, nil); err != nil {
+	if err := writeFLACMeta(tmp, vendorName, tags, nil); err != nil {
 		t.Fatalf("writeFLACMeta: %v", err)
 	}
 
@@ -157,7 +158,7 @@ func TestWriteFLACTags_RoundTrip(t *testing.T) {
 func TestWriteFLACTags_NotFLAC(t *testing.T) {
 	tmp := tempFile(t, "*.flac")
 	os.WriteFile(tmp, []byte("not a flac file"), 0644)
-	err := writeFLACMeta(tmp, vorbisTags{"TITLE": {"x"}}, nil)
+	err := writeFLACMeta(tmp, vendorName, vorbisTags{"TITLE": {"x"}}, nil)
 	if err == nil {
 		t.Error("expected error for non-FLAC file")
 	}
@@ -827,7 +828,7 @@ func TestTagFLACSkipsOversizedCover(t *testing.T) {
 	}
 	var warn bytes.Buffer
 	tags := map[string]interface{}{"title": "Big Cover"}
-	if err := tagFLAC(&warn, tmp, dir, final, tags, tags, nil, false, true); err != nil {
+	if err := tagFLAC(&warn, vendorName, tmp, dir, final, tags, tags, nil, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(warn.String(), "could not embed cover") {
@@ -903,7 +904,7 @@ func TestVorbisTagsHoldSeveralValues(t *testing.T) {
 	if err := os.WriteFile(tmp, makeFakeFLAC(), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFLACMeta(tmp, tags, nil); err != nil {
+	if err := writeFLACMeta(tmp, vendorName, tags, nil); err != nil {
 		t.Fatal(err)
 	}
 	blocks, _, err := readFLACBlocks(tmp)
@@ -955,7 +956,7 @@ func TestTagOrderIsSorted(t *testing.T) {
 		for _, k := range names {
 			tags.set(k, "Café")
 		}
-		inOrder(t, buildVorbisComment(tags), names, "=")
+		inOrder(t, buildVorbisComment(vendorName, tags), names, "=")
 	})
 	t.Run("mp3", func(t *testing.T) {
 		tmp := tempFile(t, "*.mp3")
@@ -969,4 +970,50 @@ func TestTagOrderIsSorted(t *testing.T) {
 		}
 		inOrder(t, data, frames, "")
 	})
+}
+
+// flacVendor returns the vendor string of a FLAC file's VORBIS_COMMENT block.
+func flacVendor(t *testing.T, path string) string {
+	t.Helper()
+	blocks, _, err := readFLACBlocks(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", filepath.Base(path), err)
+	}
+	for _, b := range blocks {
+		if b.blockType == typeVorbisComment {
+			n := binary.LittleEndian.Uint32(b.data)
+			return string(b.data[4 : 4+n])
+		}
+	}
+	t.Fatalf("%s has no VORBIS_COMMENT block", filepath.Base(path))
+	return ""
+}
+
+// The vendor string says which version tagged the file, in both flows: it is
+// what tells the files tagged before a change to the tags from the rest.
+func TestIntegration_VendorNamesTheVersion(t *testing.T) {
+	cases := []struct {
+		name, version, want string
+	}{
+		{"release", "v9.8.7", "qobuz-dl-go v9.8.7"},
+		{"no version", "", "qobuz-dl-go"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, threeTracks())
+			d, dir := newTestDownloader(t, q, func(o *Options) { o.Version = c.version })
+			if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.downloadTrackBatch(context.Background(), 1, func(context.Context, int) (string, error) { return "102", nil }, dir)[0].err; err != nil {
+				t.Fatal(err)
+			}
+			album := filepath.Join(dir, "Test Artist - Test Album")
+			for _, f := range []string{"1. First Song.flac", "02. Second Song.flac"} {
+				if got := flacVendor(t, filepath.Join(album, f)); got != c.want {
+					t.Errorf("%s: vendor = %q, want %q", f, got, c.want)
+				}
+			}
+		})
+	}
 }
