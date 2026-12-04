@@ -1440,6 +1440,45 @@ func TestIntegration_TwoRunsInOneFolderKeepTheirOwnAudio(t *testing.T) {
 	}
 }
 
+// A folder that cannot be written to fails every track at every quality
+// alike. It used to be taken for a quality whose bytes never arrive: each
+// track went down the whole ladder, asking for a link and the audio at
+// every step, to fail the same way each time.
+func TestIntegration_UnwritableFolderDoesNotFallBack(t *testing.T) {
+	if os.Geteuid() <= 0 {
+		t.Skip("needs a user that read-only permissions apply to")
+	}
+	q := newFakeQobuz(t, threeTracks())
+	d, dir := newTestDownloader(t, q, func(o *Options) {
+		o.Quality = 7
+		o.QualityFallback = true
+		o.NoCover = true
+	})
+	album := filepath.Join(dir, "Test Artist - Test Album")
+	if err := os.MkdirAll(album, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(album, 0755) })
+
+	var err error
+	out := captureStdout(t, func() { err = d.downloadAlbum(context.Background(), "alb1", dir) })
+	wantFailedTracks(t, err, 3)
+	if !strings.Contains(err.Error(), "cannot write the file") {
+		t.Errorf("the error does not say what is wrong: %v", err)
+	}
+	for _, r := range q.fileReqs {
+		if !strings.HasSuffix(r, "@7") {
+			t.Errorf("a lower quality was asked for: %v\n%s", q.fileReqs, out)
+			break
+		}
+	}
+	for _, id := range []int{101, 102, 103} {
+		if got := q.count(fmt.Sprintf("/%d.flac", id)); got != 1 {
+			t.Errorf("track %d's audio was requested %d times, want 1", id, got)
+		}
+	}
+}
+
 // A track that never reached its final name must not count as downloaded:
 // tagAndRename used to swallow that failure and the album finished as if
 // nothing had happened.

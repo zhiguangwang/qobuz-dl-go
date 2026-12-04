@@ -209,7 +209,7 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 	dl := &Downloader{
 		Client:     client,
 		Opts:       opts,
-		httpClient: newDownloadClient(),
+		httpClient: newDownloadClient(opts.Workers),
 		retryDelay: time.Second,
 	}
 	if !opts.NoDB && opts.DBPath != "" {

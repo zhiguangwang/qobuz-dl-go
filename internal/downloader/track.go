@@ -313,6 +313,11 @@ func (d *Downloader) downloadAndTag(
 			return err
 		}
 
+		// A disk that cannot be written to fails every quality alike.
+		if errors.Is(err, errLocalWrite) {
+			return err
+		}
+
 		// Damaged bytes say nothing about the quality: a splice or a cut is an
 		// accident of the transfer, so the file is fetched once more. Damaged
 		// twice, the track fails, and never falls back: a lower quality in its
@@ -397,10 +402,27 @@ func (d *Downloader) tagAndRename(tmpFile, dir, finalFile string, trackMeta, alb
 	}
 	if err != nil {
 		fmt.Fprintf(d.termOut(), "\033[31mWarning: could not tag %s: %v\033[0m\n", filepath.Base(finalFile), err)
-		// Still rename even if tagging failed
+		// Still rename even if tagging failed. The tagger syncs what it
+		// writes; here the download itself takes the name.
+		if err := syncFile(tmpFile); err != nil {
+			return err
+		}
 		return os.Rename(tmpFile, finalFile)
 	}
 	return nil
+}
+
+// syncFile flushes the file at path to the disk.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // fileURL asks for the track at the requested quality and, when that cannot

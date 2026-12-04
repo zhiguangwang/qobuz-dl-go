@@ -25,6 +25,15 @@ const maxDownloadRetries = 5
 // new link at the same quality, not that the quality cannot be served.
 var errLinkExpired = errors.New("the download link has expired")
 
+// errLocalWrite is a failure to write the file here — a full disk, a folder
+// that cannot be written to — not to fetch it. Asking again does not help,
+// and neither does another quality: it used to be retried five times with
+// backoff as if the network had dropped, and then once more at every lower
+// quality.
+var errLocalWrite = errors.New("cannot write the file")
+
+func localWrite(err error) error { return fmt.Errorf("%w: %w", errLocalWrite, err) }
+
 // downloadWithProgress downloads rawURL to dest, updating bar as bytes arrive.
 // It uses the Downloader's shared httpClient and respects the context for
 // cancellation (e.g. Ctrl+C).
@@ -57,7 +66,7 @@ func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest stri
 	// of one album share it, and the quality may differ. Resuming from it spliced
 	// another file's bytes in, with a size that still added up.
 	if err := os.Remove(dest); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return localWrite(err)
 	}
 
 	for attempt := 0; attempt < maxDownloadRetries; attempt++ {
@@ -142,14 +151,17 @@ func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest stri
 		f, err := openOutput(dest, offset)
 		if err != nil {
 			resp.Body.Close()
-			return err
+			return localWrite(err)
 		}
 
 		n, copyErr := copyAndCommit(f, resp.Body, bar)
 
-		// Always close all handles before deciding what to do next.
+		// Always close all handles before deciding what to do next. Some
+		// file systems only report a failed write when the file is closed.
 		resp.Body.Close()
-		f.Close()
+		if err := f.Close(); err != nil && copyErr == nil {
+			copyErr = localWrite(err)
+		}
 
 		barCredited += n
 		written := offset + n
@@ -299,6 +311,10 @@ func openOutput(dest string, offset int64) (*os.File, error) {
 // ProxyReader so the progress bar advances live as bytes arrive. The proxy
 // reader is closed before returning so its goroutine settles; the caller
 // retains ownership of body and f.
+//
+// An error from writing f comes back as errLocalWrite. io.Copy does not say
+// which side failed, and the error's type does not either: ENOSPC is a
+// syscall.Errno, which has the methods of a net.Error.
 func copyAndCommit(f *os.File, body io.Reader, bar ProgressBar) (int64, error) {
 	reader := body
 	var pr io.ReadCloser
@@ -306,9 +322,27 @@ func copyAndCommit(f *os.File, body io.Reader, bar ProgressBar) (int64, error) {
 		pr = bar.ProxyReader(body)
 		reader = pr
 	}
-	n, err := io.Copy(f, reader)
+	dst := writeWatcher{w: f}
+	n, err := io.Copy(&dst, reader)
 	if pr != nil {
 		pr.Close()
+	}
+	if dst.err != nil {
+		err = localWrite(dst.err)
+	}
+	return n, err
+}
+
+// writeWatcher remembers the error its writer returned.
+type writeWatcher struct {
+	w   io.Writer
+	err error
+}
+
+func (ww *writeWatcher) Write(p []byte) (int, error) {
+	n, err := ww.w.Write(p)
+	if err != nil {
+		ww.err = err
 	}
 	return n, err
 }
@@ -340,8 +374,16 @@ var stallTimeout = 60 * time.Second
 // ponytail: the deadline is per connection; over HTTP/2 a single stalled
 // stream sharing a live connection is not caught. Per-stream idle timers
 // if that ever shows up.
-func newDownloadClient() *http.Client {
+//
+// It keeps one idle connection per worker. net/http keeps two per host, and
+// a worker's connection is idle while it checks, tags and syncs the track it
+// just fetched: with three workers between tracks at once the third
+// connection was closed, and its next track paid a new TLS handshake (0.7 to
+// 2 s against Qobuz's CDN, which speaks HTTP/1.1; measured 2026-12-04, one
+// or two redials per album at the default, none at the worker count).
+func newDownloadClient(workers int) *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = max(workers, http.DefaultMaxIdleConnsPerHost)
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	// Read once here: the conns are read from net/http's own goroutines,
 	// which outlive the request and must not touch the global.
@@ -371,6 +413,9 @@ func (c stallConn) Read(b []byte) (int, error) {
 }
 
 func isRecoverableErr(err error) bool {
+	if errors.Is(err, errLocalWrite) {
+		return false
+	}
 	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
 		return true
 	}

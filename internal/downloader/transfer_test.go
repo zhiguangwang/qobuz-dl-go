@@ -5,14 +5,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -141,7 +145,7 @@ func TestDownloadWithProgress(t *testing.T) {
 			if c.cancelIn > 0 {
 				time.AfterFunc(c.cancelIn, cancel)
 			}
-			d := &Downloader{httpClient: newDownloadClient()}
+			d := &Downloader{httpClient: newDownloadClient(1)}
 			if c.client != nil {
 				d.httpClient = c.client
 			}
@@ -299,7 +303,7 @@ func TestResumeIsValidated(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			d := &Downloader{httpClient: newDownloadClient(), retryDelay: time.Millisecond}
+			d := &Downloader{httpClient: newDownloadClient(1), retryDelay: time.Millisecond}
 			dest := filepath.Join(t.TempDir(), "a.tmp")
 			if err := d.downloadWithProgress(context.Background(), srv.URL+"/a.flac", dest, nil, nil); err != nil {
 				t.Fatalf("downloadWithProgress: %v", err)
@@ -311,6 +315,100 @@ func TestResumeIsValidated(t *testing.T) {
 				t.Errorf("server saw %d requests, want %d", got, c.wantReqs)
 			}
 		})
+	}
+}
+
+// io.Copy does not say which side failed, and a failed write looked like a
+// dropped connection: ENOSPC is a syscall.Errno, which has the methods of a
+// net.Error. A full disk was retried five times with backoff.
+func TestCopyTellsADiskFailureFromANetworkOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.tmp")
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		flag      int // how the file is opened
+		body      io.Reader
+		wantLocal bool
+	}{
+		// Opened for reading only: every write fails, as on a full disk.
+		{"the write fails", os.O_RDONLY, strings.NewReader("audio"), true},
+		{"the read fails", os.O_WRONLY, io.MultiReader(strings.NewReader("au"), iotest.ErrReader(io.ErrUnexpectedEOF)), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, err := os.OpenFile(path, c.flag, 0644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			_, err = copyAndCommit(f, c.body, nil)
+			if err == nil {
+				t.Fatal("the copy did not fail")
+			}
+			if got := errors.Is(err, errLocalWrite); got != c.wantLocal {
+				t.Errorf("errLocalWrite = %v, want %v: %v", got, c.wantLocal, err)
+			}
+			if got := isRecoverableErr(err); got == c.wantLocal {
+				t.Errorf("worth retrying = %v for %v", got, err)
+			}
+		})
+	}
+}
+
+// A file that cannot even be created is asked for once, not five times.
+func TestUnwritableDestinationIsNotRetried(t *testing.T) {
+	srv, reqs := audioServer(t, testPayload(), func(_, _ int) bool { return true })
+	d := &Downloader{httpClient: newDownloadClient(1), retryDelay: time.Millisecond}
+	dest := filepath.Join(t.TempDir(), "no such folder", "a.tmp")
+
+	err := d.downloadWithProgress(context.Background(), srv.URL+"/a.flac", dest, nil, nil)
+	if !errors.Is(err, errLocalWrite) {
+		t.Errorf("err = %v, want errLocalWrite", err)
+	}
+	if got := reqs.Load(); got != 1 {
+		t.Errorf("server saw %d requests, want 1", got)
+	}
+}
+
+// Every worker keeps its connection between tracks. net/http keeps two idle
+// per host: with three workers between tracks at the same moment, the third
+// connection was closed and its next track opened a new one.
+func TestWorkersKeepTheirConnections(t *testing.T) {
+	const workers, rounds = 3, 4
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("audio"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	hc := newDownloadClient(workers)
+	for range rounds {
+		// All of them fetch at once, so all of them are idle at once.
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				resp, err := hc.Get(srv.URL)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			})
+		}
+		wg.Wait()
+		time.Sleep(20 * time.Millisecond) // the transport takes a connection back on its own goroutine
+	}
+	if got := conns.Load(); got != workers {
+		t.Errorf("%d workers opened %d connections over %d rounds, want %d", workers, got, rounds, workers)
 	}
 }
 
@@ -349,7 +447,7 @@ func TestDownloadExtra(t *testing.T) {
 			dir := t.TempDir()
 			dest := filepath.Join(dir, coverFile)
 
-			(&Downloader{httpClient: newDownloadClient()}).downloadExtra(context.Background(), srv.URL, dest)
+			(&Downloader{httpClient: newDownloadClient(1)}).downloadExtra(context.Background(), srv.URL, dest)
 
 			got, err := os.ReadFile(dest)
 			if c.want == nil {
@@ -388,7 +486,7 @@ func TestDownloadExtraHidesThePartialFile(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	(&Downloader{httpClient: newDownloadClient()}).downloadExtra(context.Background(), srv.URL, dest)
+	(&Downloader{httpClient: newDownloadClient(1)}).downloadExtra(context.Background(), srv.URL, dest)
 
 	if got, _ := os.ReadFile(dest); string(got) != "half and the rest" {
 		t.Errorf("content = %q", got)

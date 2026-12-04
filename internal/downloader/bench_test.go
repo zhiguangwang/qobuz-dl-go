@@ -257,7 +257,7 @@ func BenchmarkMicroDownloadClient(b *testing.B) {
 		name string
 		c    *http.Client
 	}{
-		{"stallConn", newDownloadClient()},
+		{"stallConn", newDownloadClient(1)},
 		{"plain", &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}},
 	}
 	for _, c := range clients {

@@ -293,6 +293,15 @@ adds up whatever is appended (`TestResumeIsValidated`):
 - In every such case `restart` drops what is on disk and asks for the whole file, learning
   its size and ETag anew.
 
+**A failure to write here is not a failure to fetch** (`errLocalWrite`): a full disk, a
+folder that cannot be written to. `io.Copy` does not say which side failed and the type
+does not either — `ENOSPC` is a `syscall.Errno`, which has the methods of a `net.Error` —
+so it was retried five times with backoff, then again at every lower quality.
+`copyAndCommit` watches the writer (`writeWatcher`); creating the file, writing it and
+closing it all come back as `errLocalWrite`, which `isRecoverableErr` refuses and
+`downloadAndTag` returns at once, with no renewal and no fallback
+(`TestCopyTellsADiskFailureFromANetworkOne`, `TestIntegration_UnwritableFolderDoesNotFallBack`).
+
 **`getFileUrl` answering fine does not guarantee the bytes**: the CDN served 1 byte of
 54 MB and cut off, every time, for a 24-bit track whose 16-bit version downloaded fine. So,
 once retries are exhausted, `downloadAndTag` asks for the next lower quality with
@@ -362,6 +371,20 @@ API's real latency (~180 ms per call), and the links aged while waiting.
 that took longer fail, whatever the speed. `newDownloadClient` sets a read deadline that
 advances with each `Read` (`stallTimeout`, 60 s): it cuts a dead connection, never a slow
 one. Whether the user stopped is decided with `ctx.Err()`, not by the error's type.
+
+**The file is synced before it takes its name.** A rename can outlive a power cut that
+the data does not, and a short file under a track's final name counts as downloaded on
+every later run. `replaceHead` calls `Sync` on the tagged file before renaming it, and
+`tagAndRename` on the download itself when tagging failed. Measured 2026-12-04: +0.3 to
+0.65 s for a 50 MB track on its own, +2 % on the E2E album benchmark on ext4. The directory
+is not synced (not portable to Windows). No test can cut the power: nothing guards this line.
+
+**One idle connection per worker** (`newDownloadClient(workers)`). `net/http` keeps two
+per host, and a worker's connection is idle while it checks, tags and syncs: with three
+workers between tracks at once, the third connection was closed and its next track paid a
+TLS handshake — 0.7 to 2 s against the CDN, which speaks HTTP/1.1. Measured against the
+real CDN: one or two redials per album at the default, none at the worker count
+(`TestWorkersKeepTheirConnections`).
 
 **Only what the call itself wrote is resumed.** `downloadWithProgress` deletes whatever is
 at `dest` before the first attempt: when the name repeated from one run to the next

@@ -237,6 +237,10 @@ func encodeFLACHead(blocks []flacBlock) [][]byte {
 // enters user space — and memory stays at the size of the metadata however
 // big the track is. The result is built next to path and renamed over it
 // only once complete: a failed rewrite leaves the original untouched.
+//
+// It is synced to the disk before it takes the name. A rename can outlive a
+// power cut that the data it names does not, and a short file under a
+// track's final name counts as downloaded on every later run.
 func replaceHead(path string, audioAt int64, head ...[]byte) error {
 	src, err := os.Open(path)
 	if err != nil {
@@ -259,6 +263,9 @@ func replaceHead(path string, audioAt int64, head ...[]byte) error {
 	}
 	if err == nil {
 		_, err = io.Copy(dst, src)
+	}
+	if err == nil {
+		err = dst.Sync()
 	}
 	if cerr := dst.Close(); err == nil {
 		err = cerr
