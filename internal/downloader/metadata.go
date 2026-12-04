@@ -139,19 +139,13 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 	if mn, ok := track["media_number"].(float64); ok {
 		t.set("DISCNUMBER", fmt.Sprintf("%d", int(mn)))
 	}
-	artist := nestedStr(track, "performer", "name")
-	if artist == "" {
-		artist = nestedStr(album, "artist", "name")
-	}
-	t.set("ARTIST", artist)
+	t.set("ARTIST", trackArtists(track, album)...)
 	t.set("COMPOSER", nestedStr(track, "composer", "name"))
-	// Copied as Qobuz gives them. PERFORMERS is the whole credits string
-	// ("Name, Role, Role - Name, Role"): it is not split into CONDUCTOR,
-	// LYRICIST and the like, because that would depend on a free-text layout
-	// and its names do not always agree with the structured fields.
 	t.set("ISRC", nestedStr(track, "isrc"))
 	t.set("WORK", strings.TrimSpace(nestedStr(track, "work")))
-	t.set("PERFORMERS", nestedStr(track, "performers"))
+	// The whole credits string. ARTIST is read out of it; the other roles
+	// are not turned into CONDUCTOR, LYRICIST and the like.
+	t.set("DESCRIPTION", creditsText(nestedStr(track, "performers")))
 
 	// The album.
 	t.set("ALBUM", nestedStr(album, "title"))

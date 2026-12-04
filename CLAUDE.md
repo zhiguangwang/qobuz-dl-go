@@ -45,6 +45,7 @@ internal/downloader/
   flaccheck.go       verifyFLAC: frame CRCs, frame numbering and sample count of a download
   metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
   genres.go          resolveGenres: the GENRE levels, named by genre/get and cached
+  performers.go      parsePerformers: the credits string of a track, and its main artists
   search.go          Search / SearchURLs
   csvbatch.go        csv command
   interactive.go     REPL for fun
@@ -395,11 +396,41 @@ for Getz/Gilberto). `album.artists` is the structured list, each entry with `rol
   whose album it is. `album.artist.name` is only the fallback when the list names none.
 - FLAC only: `TPE2` still holds `album.artist.name`, and so do the `{artist}` placeholder
   and the folder name.
-- **`ARTIST` is still `track.performer.name`, one value**, which is only the first main
-  artist. The co-artists of a track exist only in `track.performers`, free text whose
-  spellings differ from the structured names ("Jay-Z" / "Jay Z") and whose names can hold
-  its separators ("Tyler, The Creator, MainArtist"). Not parsed, until decided otherwise.
 - Test: `TestBuildFLACTags_AlbumArtists`.
+
+### ARTIST: one comment per main artist of `track.performers`
+
+`track.performer` is a single name, the first main artist only (every track of Watch The
+Throne says "Jay Z"). The co-artists of a track exist only in `track.performers`, the
+credits as free text: `Name, Role, Role - Name, Role`. Decided by the user, 2026-12-04:
+parse it.
+
+- `parsePerformers` (`performers.go`) returns `[]Performer{Name, Roles}`; `trackArtists`
+  writes **one `ARTIST` per performer with the main-artist role, in the order of the
+  credits**. None there (16 % of 2,859 sampled tracks) → `track.performer.name`, then
+  `album.artist.name`.
+- **The string is not escaped, and it is not tidy** (measured on 177 albums):
+  - The role comes as `MainArtist` and as `Main Artist`: compared without spaces or case.
+  - Some labels end every entry with `\r`; an entry can have no role at all.
+  - **A name can hold a comma** ("Tyler, The Creator, MainArtist") and nothing says where
+    it ends; the roles are an open vocabulary (354 distinct strings), so they cannot say
+    either. The names the structured fields give (`track.performer`, `album.artist`,
+    `album.artists`) are passed in, and an entry that begins with one has that name. Any
+    other name ends at its first comma: "Peter, Paul & Mary" came out as "Peter" because
+    the structured name was "Peter, Paul and Mary". Known, not fixed.
+  - **The spelling is the credits', not the structured fields'**: "Jay-Z" / "Jay Z",
+    "Tool" / "TOOL", "Joao Gilberto" / "João Gilberto". For 8 % of the tracks with a main
+    artist, `track.performer.name` was not among the names parsed, so `ARTIST` and
+    `ALBUMARTIST` can name one artist two ways. Nothing reconciles them.
+  - The main artists are not always listed with `track.performer` first.
+- The whole string is written as `DESCRIPTION` (it was `PERFORMERS`), minus its carriage
+  returns (`creditsText`): 26 of 177 albums had them, in no other field, and in the dry
+  run each one sent the cursor back to the start of the line.
+- FLAC only: `TPE1` is still `track.performer.name`.
+- `lyrics` reads the **first** `ARTIST` (and `ALBUMARTIST`) of a FLAC: the last used to
+  win, which would have changed every LRCLIB lookup for a track with two artists.
+- Tests: `TestParsePerformers`, `TestBuildFLACTags_Artists`,
+  `TestReadFLAC_FirstOfSeveralArtists`.
 
 ### Pipeline: links ahead, downloads behind
 

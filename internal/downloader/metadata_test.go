@@ -330,7 +330,7 @@ func TestBuildFLACTags(t *testing.T) {
 		"URL":         {"https://www.qobuz.com/fr-fr/album/my-album/0002894316532"},
 		"ISRC":        {"DEF058903920"},
 		"WORK":        {"Sémiramide"},
-		"PERFORMERS":  {"Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer"},
+		"DESCRIPTION": {"Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer"},
 	}
 	nested := flacTagTrack()
 	nested["album"] = flacTagAlbum()
@@ -448,7 +448,7 @@ func TestBuildFLACTags_AlbumAndCopyrightSource(t *testing.T) {
 // A field Qobuz does not send must not become an empty or zero tag.
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
 	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, nil, false)
-	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "PERFORMERS", "GENRE"} {
+	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "DESCRIPTION", "GENRE"} {
 		if v, ok := tags[k]; ok {
 			t.Errorf("tag %s = %q, want none", k, v)
 		}

@@ -194,6 +194,41 @@ func TestReadFLAC_ArtistBeatsAlbumArtist(t *testing.T) {
 	}
 }
 
+// A FLAC can carry one ARTIST per artist. The lookup is made with the first,
+// which is the one qobuz-dl writes first; the last used to win.
+func TestReadFLAC_FirstOfSeveralArtists(t *testing.T) {
+	block := func(lines ...string) []byte {
+		var vc []byte
+		vc = appendU32LE(vc, 4)
+		vc = append(vc, "test"...)
+		vc = appendU32LE(vc, uint32(len(lines)))
+		for _, l := range lines {
+			vc = appendU32LE(vc, uint32(len(l)))
+			vc = append(vc, l...)
+		}
+		return vc
+	}
+	tests := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"artist",
+			[]string{"ALBUMARTIST=Björk", "ARTIST=Jay-Z", "TITLE=Song", "ARTIST=Kanye West"}, "Jay-Z"},
+		{"album artist when there is no artist",
+			[]string{"ALBUMARTIST=Björk", "TITLE=Song", "ALBUMARTIST=Second"}, "Björk"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var info AudioInfo
+			parseFLACVorbisComment(block(tt.lines...), &info)
+			if info.Artist != tt.want {
+				t.Errorf("Artist = %q, want %q", info.Artist, tt.want)
+			}
+		})
+	}
+}
+
 func TestReadFLAC_InvalidMagic(t *testing.T) {
 	path := writeTmp(t, ".flac", []byte("not a flac file at all"))
 	_, err := ReadAudio(path)

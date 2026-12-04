@@ -119,10 +119,16 @@ func parseFLACVorbisComment(data []byte, info *AudioInfo) {
 		switch key {
 		case "TITLE":
 			info.Title = val
+		// A name may repeat, one comment per artist: the first is the one
+		// a single-value reader is meant to take.
 		case "ARTIST":
-			artist = val
+			if artist == "" {
+				artist = val
+			}
 		case "ALBUMARTIST":
-			albumArtist = val
+			if albumArtist == "" {
+				albumArtist = val
+			}
 		case "ALBUM":
 			info.Album = val
 		}
