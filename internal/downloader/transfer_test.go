@@ -174,6 +174,146 @@ func TestDownloadWithProgress(t *testing.T) {
 	}
 }
 
+// A resume appends what the server sends to what is on disk, and the byte
+// count adds up whatever those bytes are. So the range has to be the one
+// asked for, of the file the first bytes came from: If-Range carries the
+// file's ETag, and the 206 must start where the file on disk ends and
+// announce the size it had. Anything else starts over from nothing.
+//
+// The first response of every case is cut half way; resume answers the
+// request that follows it.
+func TestResumeIsValidated(t *testing.T) {
+	v1, v2 := testPayload(), bytes.Repeat([]byte("other file "), 7<<10)
+	const etag = "pbV14xHoRACniFzDZGTVGg==" // unquoted, as Qobuz's CDN sends it
+
+	// honest answers a Range request the way a server should.
+	honest := func(w http.ResponseWriter, body []byte, off int) {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, len(body)-1, len(body)))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(body[off:])
+	}
+	cases := []struct {
+		name     string
+		etag     string // sent with every whole-file answer; "" = none
+		later    []byte // the file from the second request on; nil = unchanged
+		resume   func(w http.ResponseWriter, r *http.Request, body []byte, off int)
+		want     []byte
+		wantReqs int32 // 2 = resumed; 3 = started over
+	}{
+		{
+			// The CDN answers 200 to anything but its ETag byte for byte,
+			// quotes included: a resume that does not send it that way
+			// downloads the whole file again every time.
+			name: "the ETag goes in If-Range as it was sent",
+			etag: etag,
+			resume: func(w http.ResponseWriter, r *http.Request, body []byte, off int) {
+				if r.Header.Get("If-Range") != etag {
+					w.Write(body)
+					return
+				}
+				honest(w, body, off)
+			},
+			want:     v1,
+			wantReqs: 2,
+		},
+		{
+			name:  "the file changed: If-Range gets the new one whole",
+			etag:  etag,
+			later: v2,
+			resume: func(w http.ResponseWriter, r *http.Request, body []byte, off int) {
+				w.Write(body) // the ETag no longer matches
+			},
+			want:     v2,
+			wantReqs: 3,
+		},
+		{
+			// A weak ETag never matches in If-Range: sending it would turn
+			// every resume into a download from the start.
+			name: "a weak ETag is not sent",
+			etag: `W/"abc"`,
+			resume: func(w http.ResponseWriter, r *http.Request, body []byte, off int) {
+				if r.Header.Get("If-Range") != "" {
+					w.Write(body)
+					return
+				}
+				honest(w, body, off)
+			},
+			want:     v1,
+			wantReqs: 2,
+		},
+		{
+			name: "a range that starts elsewhere is not appended",
+			resume: func(w http.ResponseWriter, r *http.Request, body []byte, off int) {
+				from := off - 1000 // as many bytes as asked for, from the wrong place
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, from+len(body)-off-1, len(body)))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(body[from : from+len(body)-off])
+			},
+			want:     v1,
+			wantReqs: 3,
+		},
+		{
+			name:  "a file that changed size is not appended to",
+			later: v2,
+			resume: func(w http.ResponseWriter, r *http.Request, body []byte, off int) {
+				honest(w, body, off)
+			},
+			want:     v2,
+			wantReqs: 3,
+		},
+		{
+			name: "a range that does not say what it holds is not appended",
+			resume: func(w http.ResponseWriter, r *http.Request, body []byte, off int) {
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(body[off:])
+			},
+			want:     v1,
+			wantReqs: 3,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var reqs atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := reqs.Add(1)
+				body := v1
+				if n > 1 && c.later != nil {
+					body = c.later
+				}
+				if c.etag != "" {
+					w.Header()["ETag"] = []string{c.etag}
+				}
+				switch rg := r.Header.Get("Range"); {
+				case n == 1:
+					w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+					w.Write(body[:len(body)/2])
+					w.(http.Flusher).Flush()
+					conn, _, _ := w.(http.Hijacker).Hijack()
+					conn.Close() // short of Content-Length
+				case rg != "":
+					off, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+					c.resume(w, r, body, off)
+				default:
+					w.Write(body)
+				}
+			}))
+			defer srv.Close()
+
+			d := &Downloader{httpClient: newDownloadClient(), retryDelay: time.Millisecond}
+			dest := filepath.Join(t.TempDir(), "a.tmp")
+			if err := d.downloadWithProgress(context.Background(), srv.URL+"/a.flac", dest, nil, nil); err != nil {
+				t.Fatalf("downloadWithProgress: %v", err)
+			}
+			if got, _ := os.ReadFile(dest); !bytes.Equal(got, c.want) {
+				t.Errorf("the file is not the one served: %d bytes, want %d", len(got), len(c.want))
+			}
+			if got := reqs.Load(); got != c.wantReqs {
+				t.Errorf("server saw %d requests, want %d", got, c.wantReqs)
+			}
+		})
+	}
+}
+
 // A cover that exists counts as downloaded on every later run and gets embedded
 // with --embed-art, so only a complete image may end up under its name.
 func TestDownloadExtra(t *testing.T) {

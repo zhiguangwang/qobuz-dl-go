@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,15 +40,13 @@ type looseTrack struct {
 	dir      string
 	trackFmt string
 	title    string
-	idx      int // names its temporary file: unique within a batch
+	idx      int // its position in the batch, for its bar
 }
 
 // prepareTrack does everything for a loose track short of downloading it: the
 // link and the metadata, the folder, the skip check, the cover and the header.
-// It returns nil, nil for a track already downloaded.
-//
-// idx names the temporary file, and must differ between tracks downloading at
-// once: loose tracks of one album share a folder.
+// It returns nil, nil for a track already downloaded. idx is the track's
+// position in its batch.
 func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, idx int) (*looseTrack, error) {
 	// The skip check is deferred until trackDir + trackFmt are known so it
 	// can look at the exact output path; see the alreadyHave call below.
@@ -144,7 +143,7 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 // under the TUI.
 func (d *Downloader) fetchTrack(ctx context.Context, t *looseTrack, p *mpb.Progress) error {
 	bar := d.newBar(p, t.idx, int(nestedFloat(t.meta, "track_number")), t.title, t.trackID)
-	if err := d.downloadAndTag(ctx, t.dir, t.idx, t.trackURL, t.meta, t.meta, true, t.trackFmt, bar); err != nil {
+	if err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, true, t.trackFmt, bar); err != nil {
 		d.failTrack(bar, t.trackID, err)
 		return err
 	}
@@ -262,7 +261,6 @@ func (d *Downloader) alreadyHave(trackID, finalFile string) bool {
 func (d *Downloader) downloadAndTag(
 	ctx context.Context,
 	dir string,
-	idx int,
 	trackURLDict map[string]interface{},
 	trackMeta map[string]interface{},
 	albumMeta map[string]interface{},
@@ -270,7 +268,10 @@ func (d *Downloader) downloadAndTag(
 	trackFmt string,
 	bar ProgressBar,
 ) error {
-	tmpFile := filepath.Join(dir, fmt.Sprintf(".%02d.tmp", idx))
+	// A name of its own, that no other download can have: by position
+	// (".01.tmp") two runs in one folder shared it — two track URLs of one
+	// album in two terminals — and one tagged and named the other's bytes.
+	tmpFile := filepath.Join(dir, fmt.Sprintf(".qobuz-dl-%016x.tmp", rand.Uint64()))
 	// Each fallback asks strictly below the last quality asked for, and a
 	// link is renewed and a damaged file fetched again at most once per track,
 	// so the loop ends whatever the responses claim.

@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,7 +77,8 @@ type fakeQobuz struct {
 	// for album 0060254736219.
 	degraded     map[int]string
 	degradeAbove int
-	audioPad     int64 // extra audio bytes per file, for the memory benchmarks
+	audioPad     int64         // extra audio bytes per file, for the memory benchmarks
+	padFor       map[int]int64 // track ID → its own audioPad
 
 	// knobs for the latency benchmarks (bench_test.go). apiDelay is added to
 	// every API answer — a warm call to www.qobuz.com measured 145–320 ms,
@@ -106,6 +108,7 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 		degraded:     map[int]string{},
 		gone:         map[int]int{},
 		damaged:      map[int]int{},
+		padFor:       map[int]int64{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api.json/0.2/album/get", q.handleAlbumGet)
@@ -303,48 +306,76 @@ func (q *fakeQobuz) handleAudio(w http.ResponseWriter, r *http.Request) {
 	defer q.inFlight.Add(-1)
 	for peak := q.peakFlight.Load(); now > peak && !q.peakFlight.CompareAndSwap(peak, now); peak = q.peakFlight.Load() {
 	}
-	body, ctype := makeFakeFLAC(), "audio/flac"
-	if strings.HasSuffix(r.URL.Path, ".mp3") {
+	pad, isFLAC := q.audioPad, !strings.HasSuffix(r.URL.Path, ".mp3")
+	if p, ok := q.padFor[n]; ok {
+		pad = p
+	}
+	body, ctype := fakeTrackHead(n), "audio/flac"
+	if !isFLAC {
 		body, ctype = makeFakeMP3(), "audio/mpeg"
 	}
 	if damaged {
 		body[len(body)-3] ^= 0x01 // inside the audio; the length still adds up
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Length", fmt.Sprint(int64(len(body))+q.audioPad))
+	w.Header().Set("Content-Length", fmt.Sprint(int64(len(body))+pad))
 	if strings.Contains(r.URL.Path, "/cut/") {
 		w.Write(body[:1]) // short of Content-Length: net/http drops the conn
 		return
 	}
 	w.Write(body)
-	// Streamed from one small buffer so the server's own allocations stay
-	// out of the client's memory numbers. The padding is more frames, each
-	// numbered after the last: the client checks them all.
-	const frameSize = 32 << 10
-	var frame []byte
 	start, sent := time.Now(), int64(0)
-	for left, number := q.audioPad, uint64(1); left > 0; number++ {
-		k := int64(frameSize)
-		if left < 2*frameSize {
-			k = left // the last frame takes what is left, never a stub
-		}
-		left -= k
-		if ctype == "audio/flac" {
-			frame = appendFakeFrame(frame[:0], number, int(k), false)
-		} else {
-			frame = append(frame[:0], make([]byte, k)...)
-		}
+	eachPadFrame(n, isFLAC, pad, func(frame []byte) {
 		if q.audioRate > 0 {
 			// Paced against the start, not chunk by chunk, so sleep
 			// granularity does not drift the rate. Each chunk leaves when
 			// the rate would have delivered it, so the response ends with
 			// its last byte: sleeping after it kept this handler in flight
 			// while the client, done, was already asking for the next file.
-			sent += k
+			sent += int64(len(frame))
 			time.Sleep(time.Until(start.Add(time.Duration(sent * int64(time.Second) / q.audioRate))))
 		}
 		w.Write(frame)
+	})
+}
+
+// fakeTrackHead is the start of the FLAC file served for a track: the
+// metadata and a first frame filled with the track's number, so that one
+// track's audio is not another's.
+func fakeTrackHead(track int) []byte {
+	head := makeFakeFLAC()
+	return appendFilledFrame(head[:len(head)-16], 0, 16, false, byte(track))
+}
+
+// eachPadFrame hands emit the pad bytes that follow a track's head, a piece
+// at a time and from one small buffer, so the server's own allocations stay
+// out of the client's memory numbers. For FLAC they are more frames, each
+// numbered after the last and filled like the first: the client checks
+// them all.
+func eachPadFrame(track int, isFLAC bool, pad int64, emit func(frame []byte)) {
+	const frameSize = 32 << 10
+	var frame []byte
+	for left, number := pad, uint64(1); left > 0; number++ {
+		k := int64(frameSize)
+		if left < 2*frameSize {
+			k = left // the last frame takes what is left, never a stub
+		}
+		left -= k
+		if isFLAC {
+			frame = appendFilledFrame(frame[:0], number, int(k), false, byte(track))
+		} else {
+			frame = append(frame[:0], make([]byte, k)...)
+		}
+		emit(frame)
 	}
+}
+
+// servedAudio is every audio frame the fake serves for a FLAC track.
+func servedAudio(track int, pad int64) []byte {
+	head := fakeTrackHead(track)
+	audio := bytes.Clone(head[len(head)-16:])
+	eachPadFrame(track, true, pad, func(frame []byte) { audio = append(audio, frame...) })
+	return audio
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -1349,6 +1380,63 @@ func TestIntegration_DamagedAudioIsNotKept(t *testing.T) {
 				t.Errorf("track 103 recorded as downloaded = %v, with %q on disk", recorded, c.wantFile)
 			}
 		})
+	}
+}
+
+// The temporary file was named by position, and a track fetched by its URL
+// is always in position 1: two runs in one album folder — two track URLs in
+// two terminals — wrote to the same ".01.tmp". Whichever finished first
+// checked, tagged and named whatever the other had put there by then.
+func TestIntegration_TwoRunsInOneFolderKeepTheirOwnAudio(t *testing.T) {
+	q := newFakeQobuz(t, threeTracks())
+	// 1/8 s and 1/2 s: the short one ends while the long one is half way.
+	q.audioRate, q.padFor[101], q.padFor[102] = 512<<10, 64<<10, 256<<10
+	d1, dir := newTestDownloader(t, q, func(o *Options) { o.NoCover = true })
+	d2, _ := newTestDownloader(t, q, func(o *Options) { o.NoCover = true })
+
+	errs := make([]error, 2)
+	out := captureStdout(t, func() {
+		var wg sync.WaitGroup
+		wg.Go(func() { errs[0] = d1.downloadTrackByID(context.Background(), "101", dir) })
+		wg.Go(func() { errs[1] = d2.downloadTrackByID(context.Background(), "102", dir) })
+		wg.Wait()
+	})
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("downloadTrackByID = %v, %v", errs[0], errs[1])
+	}
+
+	// Neither run saw the other's bytes: the check sends a track that
+	// arrives as something else to be fetched again, which hides the
+	// collision whenever the second download happens to go well.
+	for _, id := range []int{101, 102} {
+		if got := q.count(fmt.Sprintf("/%d.flac", id)); got != 1 {
+			t.Errorf("track %d's audio was requested %d times, want 1\n%s", id, got, out)
+		}
+	}
+	want := map[string][]byte{"First": servedAudio(101, 64<<10), "Second": servedAudio(102, 256<<10)}
+	found := 0
+	for _, f := range relFiles(t, dir) {
+		if strings.Contains(f, ".tmp") {
+			t.Errorf("temporary file left behind: %s", f)
+		}
+		for title, audio := range want {
+			if !strings.Contains(f, title) {
+				continue
+			}
+			found++
+			p := filepath.Join(dir, filepath.FromSlash(f))
+			data, err := os.ReadFile(p)
+			_, audioAt, berr := readFLACBlocks(p)
+			if err != nil || berr != nil {
+				t.Fatalf("%s: %v, %v", f, err, berr)
+			}
+			if !bytes.Equal(data[audioAt:], audio) {
+				t.Errorf("%s does not hold its own track's audio", f)
+			}
+		}
+	}
+	if found != 2 {
+		t.Errorf("found %d of the 2 tracks in %v", found, relFiles(t, dir))
 	}
 }
 

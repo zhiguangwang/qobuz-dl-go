@@ -16,6 +16,12 @@ import (
 // that is a valid frame to it. variable numbers the frame by its first
 // sample instead of its position.
 func appendFakeFrame(dst []byte, number uint64, size int, variable bool) []byte {
+	return appendFilledFrame(dst, number, size, variable, 0)
+}
+
+// appendFilledFrame is appendFakeFrame with fill where the audio would be,
+// so that one track's frames can be told from another's.
+func appendFilledFrame(dst []byte, number uint64, size int, variable bool, fill byte) []byte {
 	start := len(dst)
 	sync := byte(0xF8)
 	if variable {
@@ -31,7 +37,7 @@ func appendFakeFrame(dst []byte, number uint64, size int, variable bool) []byte 
 	if pad := size - (len(dst) - start) - 2; pad < 2 {
 		panic("fake frame too small for its header")
 	} else {
-		dst = append(dst, make([]byte, pad)...)
+		dst = append(dst, bytes.Repeat([]byte{fill}, pad)...)
 	}
 	crc16 := uint16(0)
 	for _, b := range dst[start:] {

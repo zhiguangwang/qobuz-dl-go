@@ -353,7 +353,7 @@ func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[strin
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err := d.downloadAndTag(ctx, j.trackDir, j.idx, j.trackURL, j.track, meta, false, trackFmt, j.bar); err != nil {
+	if err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, false, trackFmt, j.bar); err != nil {
 		d.failTrack(j.bar, j.trackID, err)
 		fmt.Fprintf(d.termOut(), "\033[31mTrack %s failed: %v. Skipping...\033[0m\n", j.trackID, err)
 		return err

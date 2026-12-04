@@ -279,8 +279,19 @@ path (`TestIntegration_DownloadURLsLeavesForeignFilesAlone`).
 ### Downloads: retries and stall timeout
 
 `downloadWithProgress` retries up to 5 times with backoff (1/2/4/8 s) and resumes with
-`Range: bytes=N-`. If the server ignores the Range (answers 200), it truncates and starts
-from scratch. On giving up, the error carries the cause of the last attempt.
+`Range: bytes=N-`. On giving up, the error carries the cause of the last attempt.
+
+**A resume appends, so it must be the range asked for, of the same file** — the byte count
+adds up whatever is appended (`TestResumeIsValidated`):
+- The resume carries `If-Range` with the first answer's `ETag`, **byte for byte as it was
+  sent**. Qobuz's CDN sends it without the quotes the standard asks for, and answers 200 to
+  the same value quoted; it ignores `If-Match` (measured 2026-12-04). A weak ETag is not
+  sent: it never matches there, and every resume would start over.
+- A 206 must start at the offset on disk and announce the size the file had
+  (`wrongRange`). A 200 to a resume is the whole file again: the server ignored the Range,
+  or `If-Range` says the file changed.
+- In every such case `restart` drops what is on disk and asks for the whole file, learning
+  its size and ETag anew.
 
 **`getFileUrl` answering fine does not guarantee the bytes**: the CDN served 1 byte of
 54 MB and cut off, every time, for a 24-bit track whose 16-bit version downloaded fine. So,
@@ -340,7 +351,10 @@ API's real latency (~180 ms per call), and the links aged while waiting.
   is held by the resolver and W are held by workers that have not yet requested the audio.
   The bound is reached, so the threshold in `TestIntegration_WorkerCounts` is exact.
 - **Every track in flight needs its own `.tmp`**: loose tracks all used `.01.tmp` and
-  overwrote each other in parallel. The index is the position in the album or in the batch.
+  overwrote each other in parallel. Numbering them by position fixed one run and not two:
+  a track fetched by its URL is always in position 1, so two runs in one album folder
+  shared `.01.tmp`, and one checked, tagged and named the other's bytes. The name is now
+  random, `.qobuz-dl-<16 hex>.tmp` (`TestIntegration_TwoRunsInOneFolderKeepTheirOwnAudio`).
 - Each result is written by a single goroutine into its own slot (`results[i]`); they are
   read after `wg.Wait()`.
 
@@ -350,9 +364,11 @@ advances with each `Read` (`stallTimeout`, 60 s): it cuts a dead connection, nev
 one. Whether the user stopped is decided with `ctx.Err()`, not by the error's type.
 
 **Only what the call itself wrote is resumed.** `downloadWithProgress` deletes whatever is
-at `dest` before the first attempt: a `kill -9` leaves the `.tmp`, the name repeats from one
-run to the next (`.NN.tmp` by position), and resuming it spliced bytes from another file
-with a size that added up. **A track that does not reach its final name is a failure**, not
+at `dest` before the first attempt: when the name repeated from one run to the next
+(`.NN.tmp` by position), a `kill -9` left the `.tmp` and resuming it spliced bytes from
+another file with a size that added up. With a random name nothing is found there, and the
+other side of it is that **a killed run's `.qobuz-dl-*.tmp` is never reused or removed**:
+it stays until the user deletes it. No sweep, for the reason under "Download directory". **A track that does not reach its final name is a failure**, not
 a warning: `tagAndRename` returns the `Rename` error, or it would be in the DB without being
 on disk. **`downloadExtra` writes to `.tmp` and renames**: an existing `cover.jpg` is not
 requested again, so an error page or a cut-off download would stay forever.

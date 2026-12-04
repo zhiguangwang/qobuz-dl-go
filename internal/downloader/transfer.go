@@ -34,10 +34,23 @@ var errLinkExpired = errors.New("the download link has expired")
 // bar is completed, so a file that fails it never shows as done.
 func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest string, bar ProgressBar, check func(path string) error) error {
 	var (
-		totalSize   int64 = -1 // full file size, resolved from Content-Length or Content-Range
-		barCredited int64      // bytes already reflected in the bar across all attempts
-		lastErr     error      // why the latest attempt failed, for the final error
+		totalSize   int64  = -1 // full file size, resolved from Content-Length or Content-Range
+		barCredited int64       // bytes already reflected in the bar across all attempts
+		lastErr     error       // why the latest attempt failed, for the final error
+		validator   string      // the ETag of the file the bytes on disk came from
 	)
+
+	// restart drops what is on disk: the next attempt asks for the whole
+	// file, and learns its size anew. Its ETag too, as every answer to a
+	// request for the whole file sets it.
+	restart := func(why string) {
+		os.Remove(dest)
+		if bar != nil {
+			bar.SetCurrent(0)
+		}
+		barCredited, totalSize = 0, -1
+		lastErr = errors.New(why)
+	}
 
 	// Only bytes from this call are resumed. A file already here was left by a
 	// run that died, and the name says nothing about its content: loose tracks
@@ -55,7 +68,7 @@ func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest stri
 		// Bytes already saved from a previous attempt.
 		offset := currentOffset(dest)
 
-		req, err := buildRangeRequest(ctx, rawURL, offset)
+		req, err := buildRangeRequest(ctx, rawURL, offset, validator)
 		if err != nil {
 			return err
 		}
@@ -75,17 +88,24 @@ func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest stri
 			continue // network error before response — retry
 		}
 
-		// Server ignored Range and sent full file — discard partial data and restart.
-		// Must continue so we make a fresh request with the original (non-closed) body.
+		// A 200 to a resume is the whole file again: the server ignored the
+		// Range, or If-Range told it the file is no longer the one the bytes
+		// on disk came from. Either way they are dropped. Must continue so we
+		// make a fresh request with the original (non-closed) body.
 		if offset > 0 && resp.StatusCode == http.StatusOK {
 			resp.Body.Close()
-			os.Remove(dest)
-			if bar != nil {
-				bar.SetCurrent(0)
-			}
-			barCredited = 0
-			lastErr = errors.New("server ignored the Range header")
+			restart("server sent the whole file instead of the range asked for")
 			continue
+		}
+		// A 206 is appended to what is on disk, so it has to be the range
+		// asked for, of a file the same size: anything else is a splice with
+		// a byte count that still adds up.
+		if resp.StatusCode == http.StatusPartialContent {
+			if why := wrongRange(resp.Header.Get("Content-Range"), offset, totalSize); why != "" {
+				resp.Body.Close()
+				restart(why)
+				continue
+			}
 		}
 
 		switch resp.StatusCode {
@@ -101,6 +121,9 @@ func (d *Downloader) downloadWithProgress(ctx context.Context, rawURL, dest stri
 		// Resolve total file size once.
 		if totalSize <= 0 {
 			totalSize = resolveTotalSize(resp, offset)
+		}
+		if offset == 0 {
+			validator = strongETag(resp.Header.Get("ETag"))
 		}
 
 		// Set bar total for display only — do NOT trigger auto-completion here.
@@ -190,16 +213,56 @@ func currentOffset(dest string) int64 {
 }
 
 // buildRangeRequest builds a GET request for rawURL, adding a "Range:
-// bytes=offset-" header when offset > 0 to resume a partial download.
-func buildRangeRequest(ctx context.Context, rawURL string, offset int64) (*http.Request, error) {
+// bytes=offset-" header when offset > 0 to resume a partial download, and
+// an If-Range with validator, when there is one: the range is then served
+// only if the file is still the one the first bytes came from, and the whole
+// file otherwise.
+func buildRangeRequest(ctx context.Context, rawURL string, offset int64, validator string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		if validator != "" {
+			req.Header.Set("If-Range", validator)
+		}
 	}
 	return req, nil
+}
+
+// strongETag returns etag as the server sent it, or "" when it cannot go in
+// an If-Range: a weak one never matches there, and every resume would start
+// over.
+//
+// As sent, byte for byte: Qobuz's CDN sends its ETag without the quotes the
+// standard asks for, and answers 200 to the same value with quotes added
+// (measured 2026-12-04).
+func strongETag(etag string) string {
+	if strings.HasPrefix(etag, "W/") {
+		return ""
+	}
+	return etag
+}
+
+// wrongRange says why a 206 with the given Content-Range ("bytes
+// START-END/TOTAL") cannot be appended at offset to a file known to be total
+// bytes long (unknown when not positive), or returns "".
+func wrongRange(contentRange string, offset, total int64) string {
+	span, size, _ := strings.Cut(strings.TrimPrefix(contentRange, "bytes "), "/")
+	first, _, _ := strings.Cut(span, "-")
+	start, err := strconv.ParseInt(first, 10, 64)
+	if err != nil {
+		return fmt.Sprintf("server sent a range it does not describe (Content-Range %q)", contentRange)
+	}
+	if start != offset {
+		return fmt.Sprintf("server sent the range from byte %d, not from %d", start, offset)
+	}
+	// "*" is a size the server does not know: nothing to compare.
+	if n, err := strconv.ParseInt(size, 10, 64); err == nil && total > 0 && n != total {
+		return fmt.Sprintf("the file changed size during the download, from %d bytes to %d", total, n)
+	}
+	return ""
 }
 
 // resolveTotalSize derives the full file size from a response. It prefers the
