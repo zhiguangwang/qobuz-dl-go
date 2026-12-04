@@ -4,6 +4,11 @@ DIST     := dist
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS  := -s -w -X main.version=$(VERSION)
 
+# No cgo: the net and os/user packages fall back to their pure Go versions, so
+# the binary does not link against libc. Set on the build commands only, since
+# `go test -race` needs cgo.
+GOBUILD  := CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)"
+
 PLATFORMS := \
 	linux/amd64 \
 	linux/arm64 \
@@ -24,7 +29,7 @@ $(PLATFORMS):
 	$(eval ARCH := $(word 2,$(subst /, ,$@)))
 	$(eval EXT  := $(if $(filter windows,$(OS)),.exe,))
 	$(eval OUT  := $(DIST)/$(BINARY)-$(OS)-$(ARCH)$(EXT))
-	GOOS=$(OS) GOARCH=$(ARCH) go build -ldflags "$(LDFLAGS)" -o $(OUT) $(CMD)
+	GOOS=$(OS) GOARCH=$(ARCH) $(GOBUILD) -o $(OUT) $(CMD)
 	@echo "Built $(OUT)"
 
 checksums:
@@ -33,7 +38,7 @@ checksums:
 
 # Quick local build (current OS/arch)
 build:
-	go build -ldflags "$(LDFLAGS)" -o $(BINARY) $(CMD)
+	$(GOBUILD) -o $(BINARY) $(CMD)
 
 test:
 	go test ./...
