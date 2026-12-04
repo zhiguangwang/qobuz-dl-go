@@ -326,7 +326,7 @@ func TestBuildFLACTags(t *testing.T) {
 		"LABEL":          {"Best Label"},
 		"COPYRIGHT":      {"\u2117 2024"},
 		"ALBUMCOPYRIGHT": {"\u2117 2024"},
-		"BARCODE":        {"0002894316532"},
+		"UPC":            {"0002894316532"},
 		"RELEASETYPE":    {"album"},
 		"URL":            {"https://www.qobuz.com/fr-fr/album/my-album/0002894316532"},
 		"ISRC":           {"DEF058903920"},
@@ -474,7 +474,7 @@ func TestBuildFLACTags_Copyrights(t *testing.T) {
 // A field Qobuz does not send must not become an empty or zero tag.
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
 	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, nil, false)
-	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "DESCRIPTION", "GENRE", "COPYRIGHT", "ALBUMCOPYRIGHT"} {
+	for _, k := range []string{"UPC", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "DESCRIPTION", "GENRE", "COPYRIGHT", "ALBUMCOPYRIGHT"} {
 		if v, ok := tags[k]; ok {
 			t.Errorf("tag %s = %q, want none", k, v)
 		}

@@ -168,7 +168,7 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 	t.set("COPYRIGHT", copyright)
 	t.set("ALBUMCOPYRIGHT", albumCopyright)
 	t.set("LABEL", nestedStr(album, "label", "name"))
-	t.set("BARCODE", nestedStr(album, "upc"))
+	t.set("UPC", nestedStr(album, "upc"))
 	t.set("RELEASETYPE", nestedStr(album, "release_type"))
 	// As Qobuz sends it: the store in the path is the API's choice (fr-fr
 	// for a GB account), not the account's.
