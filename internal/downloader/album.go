@@ -60,6 +60,12 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 
 	// Resolve format info from first track
 	fileFormat, bitDepth, samplingRate, asked := d.resolveFormat(ctx, meta)
+	// Asked for, not delivered: an album can open with a track that only
+	// exists as MP3 and go on in FLAC, and those tracks hold the genres.
+	var genres []string
+	if d.Opts.Quality != 5 {
+		genres = d.resolveGenres(ctx, meta)
+	}
 	title := getTitle(meta)
 	artist := nestedStr(meta, "artist", "name")
 	year := releaseYear(meta)
@@ -110,14 +116,14 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	isMP3 := d.Opts.Quality == 5
 
 	if d.Opts.DryRun {
-		d.planAlbumTracks(ctx, rawItems, albumDir, digits, meta, trackFmt, asked)
+		d.planAlbumTracks(ctx, rawItems, albumDir, digits, meta, genres, trackFmt, asked)
 		return nil
 	}
 
 	p := d.newProgress(ctx)
 	restore := d.withBars(p)
 	jobs := d.collectTrackJobs(p, rawItems, albumDir, digits, meta, trackFmt, isMP3)
-	failures := d.runTrackJobs(ctx, jobs, meta, trackFmt, asked)
+	failures := d.runTrackJobs(ctx, jobs, meta, genres, trackFmt, asked)
 	if p != nil {
 		p.Wait()
 	}
@@ -292,7 +298,7 @@ func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, a
 // written to its own slot by one goroutine — the resolver for a track that
 // gets no link, the worker it was handed to otherwise — and read once the
 // workers are done, which is after the resolver closed ready.
-func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map[string]interface{}, trackFmt string, asked urlAnswers) []trackFailure {
+func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map[string]interface{}, genres []string, trackFmt string, asked urlAnswers) []trackFailure {
 	outcome := make([]error, len(jobs))
 	ready := make(chan readyJob, d.Opts.Workers)
 	go d.resolveLinks(ctx, jobs, asked, ready, outcome)
@@ -301,7 +307,7 @@ func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map
 	for range d.Opts.Workers {
 		wg.Go(func() {
 			for j := range ready {
-				outcome[j.slot] = d.downloadJob(ctx, j, meta, trackFmt)
+				outcome[j.slot] = d.downloadJob(ctx, j, meta, genres, trackFmt)
 			}
 		})
 	}
@@ -349,11 +355,11 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 
 // downloadJob is the pipeline's second stage, run by each worker. It returns
 // why the track was not downloaded, if it was not.
-func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[string]interface{}, trackFmt string) error {
+func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[string]interface{}, genres []string, trackFmt string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, false, trackFmt, j.bar); err != nil {
+	if err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, genres, false, trackFmt, j.bar); err != nil {
 		d.failTrack(j.bar, j.trackID, err)
 		fmt.Fprintf(d.termOut(), "\033[31mTrack %s failed: %v. Skipping...\033[0m\n", j.trackID, err)
 		return err

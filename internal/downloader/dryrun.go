@@ -127,7 +127,7 @@ func (d *Downloader) planExtra(rawURL, dest string) {
 
 // planAlbumTracks is the dry run of collectTrackJobs + runTrackJobs: the same
 // skip check and the same link per track, in album order.
-func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, trackFmt string, asked urlAnswers) {
+func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, genres []string, trackFmt string, asked urlAnswers) {
 	for _, t := range rawItems {
 		track, ok := t.(map[string]interface{})
 		if !ok {
@@ -159,7 +159,7 @@ func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}
 		if trackDir != albumDir {
 			d.makeDir(trackDir) //nolint:errcheck // never fails in a dry run
 		}
-		d.planTrack(trackDir, info, track, albumMeta, false, trackFmt)
+		d.planTrack(trackDir, info, track, albumMeta, genres, false, trackFmt)
 	}
 }
 
@@ -173,7 +173,7 @@ func (d *Downloader) planUnavailable(track map[string]interface{}, err error) {
 // planTrack is downloadAndTag's dry run: where the track would go, whether it
 // would be downloaded at all, and the tags it would carry. info is the
 // track/getFileUrl answer, which is what names the format actually delivered.
-func (d *Downloader) planTrack(dir string, info, track, album map[string]interface{}, isTrack bool, trackFmt string) {
+func (d *Downloader) planTrack(dir string, info, track, album map[string]interface{}, genres []string, isTrack bool, trackFmt string) {
 	isMP3 := deliveredIsMP3(info, d.Opts.Quality)
 	trackID := idStr(track["id"])
 	d.dryf("track     %s", describeTrack(track, info, isMP3))
@@ -212,7 +212,7 @@ func (d *Downloader) planTrack(dir string, info, track, album map[string]interfa
 		}
 	} else {
 		// One line per value, as the file will hold them.
-		for _, line := range buildFLACTags(track, album, isTrack).lines() {
+		for _, line := range buildFLACTags(track, album, genres, isTrack).lines() {
 			d.dryf("  tag     %s", line)
 		}
 	}

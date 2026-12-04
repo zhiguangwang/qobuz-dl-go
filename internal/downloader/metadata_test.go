@@ -312,25 +312,25 @@ func flacTagTrack() map[string]interface{} {
 // The same tags must come out whether the album arrives next to the track
 // (album download) or inside it (a lone track, a playlist).
 func TestBuildFLACTags(t *testing.T) {
-	want := map[string]string{
-		"TITLE":       "Sémiramide - My Song",
-		"TRACKNUMBER": "4",
-		"TRACKTOTAL":  "12",
-		"DISCNUMBER":  "1",
-		"DISCTOTAL":   "2",
-		"ARTIST":      "Performer",
-		"ALBUMARTIST": "Album Artist",
-		"ALBUM":       "My Album",
-		"DATE":        "2024-01-15",
-		"GENRE":       "Pop, Rock",
-		"LABEL":       "Best Label",
-		"COPYRIGHT":   "\u2117 2024",
-		"BARCODE":     "0002894316532",
-		"RELEASETYPE": "album",
-		"URL":         "https://www.qobuz.com/fr-fr/album/my-album/0002894316532",
-		"ISRC":        "DEF058903920",
-		"WORK":        "Sémiramide",
-		"PERFORMERS":  "Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer",
+	want := vorbisTags{
+		"TITLE":       {"Sémiramide - My Song"},
+		"TRACKNUMBER": {"4"},
+		"TRACKTOTAL":  {"12"},
+		"DISCNUMBER":  {"1"},
+		"DISCTOTAL":   {"2"},
+		"ARTIST":      {"Performer"},
+		"ALBUMARTIST": {"Album Artist"},
+		"ALBUM":       {"My Album"},
+		"DATE":        {"2024-01-15"},
+		"GENRE":       {"Pop/Rock", "Rock"},
+		"LABEL":       {"Best Label"},
+		"COPYRIGHT":   {"\u2117 2024"},
+		"BARCODE":     {"0002894316532"},
+		"RELEASETYPE": {"album"},
+		"URL":         {"https://www.qobuz.com/fr-fr/album/my-album/0002894316532"},
+		"ISRC":        {"DEF058903920"},
+		"WORK":        {"Sémiramide"},
+		"PERFORMERS":  {"Hans-Rudolf Müller, RecordingEngineer - Gioachino Rossini, Composer"},
 	}
 	nested := flacTagTrack()
 	nested["album"] = flacTagAlbum()
@@ -344,9 +344,9 @@ func TestBuildFLACTags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildFLACTags(tt.track, tt.album, tt.isTrack)
+			got := buildFLACTags(tt.track, tt.album, []string{"Pop/Rock", "Rock"}, tt.isTrack)
 			for _, k := range slices.Sorted(maps.Keys(want)) {
-				if !slices.Equal(got[k], []string{want[k]}) {
+				if !slices.Equal(got[k], want[k]) {
 					t.Errorf("tag %s = %q, want %q", k, got[k], want[k])
 				}
 			}
@@ -361,8 +361,8 @@ func TestBuildFLACTags(t *testing.T) {
 
 // A field Qobuz does not send must not become an empty or zero tag.
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
-	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, false)
-	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "PERFORMERS"} {
+	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, nil, false)
+	for _, k := range []string{"BARCODE", "RELEASETYPE", "URL", "DISCTOTAL", "DISCNUMBER", "ISRC", "WORK", "PERFORMERS", "GENRE"} {
 		if v, ok := tags[k]; ok {
 			t.Errorf("tag %s = %q, want none", k, v)
 		}
@@ -375,7 +375,7 @@ func TestBuildFLACTags_WithVersion(t *testing.T) {
 		"version": "Remastered",
 		"album":   map[string]interface{}{},
 	}
-	tags := buildFLACTags(track, nil, true)
+	tags := buildFLACTags(track, nil, nil, true)
 	if !slices.Equal(tags["TITLE"], []string{"Track (Remastered)"}) {
 		t.Errorf("version not appended: %q", tags["TITLE"])
 	}
@@ -715,7 +715,7 @@ func TestTagFLACSkipsOversizedCover(t *testing.T) {
 	}
 	var warn bytes.Buffer
 	tags := map[string]interface{}{"title": "Big Cover"}
-	if err := tagFLAC(&warn, tmp, dir, final, tags, tags, false, true); err != nil {
+	if err := tagFLAC(&warn, tmp, dir, final, tags, tags, nil, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(warn.String(), "could not embed cover") {

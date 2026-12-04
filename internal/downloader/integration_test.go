@@ -93,9 +93,11 @@ type fakeQobuz struct {
 	peakFlight atomic.Int64 // the most there ever were at once
 	mu         sync.Mutex
 	seenURLs   []string
-	fileReqs   []string    // "trackID@format_id" of every track/getFileUrl request
-	gone       map[int]int // track ID → audio requests still to answer 410 Gone, as for an expired link
-	damaged    map[int]int // track ID → audio responses still to send whole but with one byte wrong
+	fileReqs   []string     // "trackID@format_id" of every track/getFileUrl request
+	genreFail  map[int]bool // genre IDs that genre/get answers 404 for
+	genreReqs  []string     // the genre_id of every genre/get request
+	gone       map[int]int  // track ID → audio requests still to answer 410 Gone, as for an expired link
+	damaged    map[int]int  // track ID → audio responses still to send whole but with one byte wrong
 }
 
 func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
@@ -109,8 +111,10 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 		gone:         map[int]int{},
 		damaged:      map[int]int{},
 		padFor:       map[int]int64{},
+		genreFail:    map[int]bool{},
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api.json/0.2/genre/get", q.handleGenreGet)
 	mux.HandleFunc("/api.json/0.2/album/get", q.handleAlbumGet)
 	mux.HandleFunc("/api.json/0.2/track/getFileUrl", q.handleFileURL)
 	mux.HandleFunc("/api.json/0.2/track/get", q.handleTrackGet)
@@ -192,7 +196,46 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 		"artist":                map[string]interface{}{"name": "Test Artist"},
 		"image":                 map[string]interface{}{"large": q.srv.URL + "/img/cover.jpg"},
 		"tracks":                map[string]interface{}{"items": items},
+		"genre":                 fakeGenre(),
+		"genres_list":           fakeGenresList(),
 	})
+}
+
+// The fake album's genre, as Qobuz sends one: the album's own genre named,
+// its ancestry as ids from the root down, and genres_list with the same
+// levels in French. The names hold what a join or a split would trip on, and
+// their order is neither alphabetical nor its reverse.
+var fakeGenreNames = map[int]string{10: "Pop/Rock", 37: "Art Songs, Mélodies & Lieder", 41: "Overtures"}
+
+func fakeGenre() map[string]interface{} {
+	return map[string]interface{}{
+		"id": float64(41), "name": fakeGenreNames[41], "slug": "ouvertures",
+		"path": []interface{}{float64(10), float64(37), float64(41)},
+	}
+}
+
+func fakeGenresList() []interface{} {
+	return []interface{}{"Classique", "Classique→Musique symphonique", "Classique→Musique symphonique→Ouvertures"}
+}
+
+// handleGenreGet serves genre/get. Its path runs from the genre up to the
+// root, the reverse of the one inside an album, as the real one does.
+func (q *fakeQobuz) handleGenreGet(w http.ResponseWriter, r *http.Request) {
+	q.record(r.URL.Path)
+	time.Sleep(q.apiDelay)
+	var n int
+	fmt.Sscanf(r.URL.Query().Get("genre_id"), "%d", &n)
+	q.mu.Lock()
+	q.genreReqs = append(q.genreReqs, r.URL.Query().Get("genre_id"))
+	fail := q.genreFail[n]
+	q.mu.Unlock()
+	name, ok := fakeGenreNames[n]
+	if fail || !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	up := map[int][]interface{}{10: {float64(10)}, 37: {float64(37), float64(10)}, 41: {float64(41), float64(37), float64(10)}}
+	writeJSON(w, map[string]interface{}{"id": float64(n), "name": name, "path": up[n]})
 }
 
 // handleTrackGet serves track/get: one track with its album, the shape
@@ -217,6 +260,8 @@ func (q *fakeQobuz) handleTrackGet(w http.ResponseWriter, r *http.Request) {
 				"tracks_count":          float64(len(q.tracks)),
 				"artist":                map[string]interface{}{"name": "Test Artist"},
 				"image":                 map[string]interface{}{"large": q.srv.URL + "/img/cover.jpg"},
+				"genre":                 fakeGenre(),
+				"genres_list":           fakeGenresList(),
 			},
 		})
 		return

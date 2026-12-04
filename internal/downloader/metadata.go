@@ -35,7 +35,7 @@ const (
 // w is where the missing-cover warning goes. It must be the downloader's
 // termOut(), never os.Stdout: this runs from the worker pool with progress
 // bars live, and under the TUI nothing may reach the terminal at all.
-func tagFLAC(w io.Writer, tmpFile, coverDir, finalFile string, track, album map[string]interface{}, isTrack, embedArt bool) error {
+func tagFLAC(w io.Writer, tmpFile, coverDir, finalFile string, track, album map[string]interface{}, genres []string, isTrack, embedArt bool) error {
 	var cover []byte
 	if embedArt {
 		var err error
@@ -50,7 +50,7 @@ func tagFLAC(w io.Writer, tmpFile, coverDir, finalFile string, track, album map[
 			fmt.Fprintf(w, "\033[33mWarning: could not embed cover: %v\033[0m\n", err)
 		}
 	}
-	if err := writeFLACMeta(tmpFile, buildFLACTags(track, album, isTrack), cover); err != nil {
+	if err := writeFLACMeta(tmpFile, buildFLACTags(track, album, genres, isTrack), cover); err != nil {
 		return err
 	}
 	return os.Rename(tmpFile, finalFile)
@@ -96,8 +96,12 @@ func (t vorbisTags) lines() []string {
 	return out
 }
 
-func buildFLACTags(track, album map[string]interface{}, isTrack bool) vorbisTags {
+// buildFLACTags returns the tags of one track. genres are the values of
+// GENRE, broadest first, as resolveGenres returned them for the album: they
+// are not in the metadata, which names only the album's own genre.
+func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack bool) vorbisTags {
 	t := vorbisTags{}
+	t.set("GENRE", genres...)
 
 	t.set("TITLE", getTitle(track))
 	if tn, ok := track["track_number"].(float64); ok {
@@ -125,7 +129,6 @@ func buildFLACTags(track, album map[string]interface{}, isTrack bool) vorbisTags
 			performer = nestedStr(album, "artist", "name")
 		}
 		t.set("ARTIST", performer)
-		t.set("GENRE", formatGenres(sliceStrings(track, "album", "genres_list")))
 		t.set("ALBUMARTIST", nestedStr(album, "artist", "name"))
 		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
 		t.set("ALBUM", nestedStr(album, "title"))
@@ -137,7 +140,6 @@ func buildFLACTags(track, album map[string]interface{}, isTrack bool) vorbisTags
 			performer = nestedStr(album, "artist", "name")
 		}
 		t.set("ARTIST", performer)
-		t.set("GENRE", formatGenres(sliceStrings(album, "", "genres_list")))
 		t.set("ALBUMARTIST", nestedStr(album, "artist", "name"))
 		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
 		t.set("ALBUM", nestedStr(album, "title"))

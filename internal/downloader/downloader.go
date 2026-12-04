@@ -87,6 +87,8 @@ type Downloader struct {
 	tui *tea.Program
 
 	plan dryPlan // what a dry run has announced so far
+
+	genres genreCache // genre names looked up so far, see resolveGenres
 }
 
 // SetUI routes progress to the bubbletea program p instead of mpb. It must be

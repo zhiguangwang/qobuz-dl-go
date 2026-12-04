@@ -44,6 +44,7 @@ internal/downloader/
   transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
   flaccheck.go       verifyFLAC: frame CRCs, frame numbering and sample count of a download
   metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
+  genres.go          resolveGenres: the GENRE levels, named by genre/get and cached
   search.go          Search / SearchURLs
   csvbatch.go        csv command
   interactive.go     REPL for fun
@@ -349,6 +350,38 @@ samples they add up to against STREAMINFO's total. One pass, one buffer, ~410 MB
   `TestParseFrameHeaderRejectsDamage`, `TestVerifyFLACMemoryIndependentOfFileSize`,
   `TestIntegration_DamagedAudioIsNotKept`. **The fakes serve real frames**
   (`appendFakeFrame`): audio a test invents has to pass the check too.
+
+### GENRE: one comment per level, named by `genre/get`
+
+Qobuz files an album under one genre and sends two descriptions of where it sits:
+`genre` (`id`, `name`, and `path`, its ancestry as ids, root first) and `genres_list`, the
+same levels as text. **`genres_list` is always French**, whatever the account's store, and
+is not always the same tree (Metal is top-level in `genre.path`, under Pop/Rock→Rock in
+`genres_list`). `genre.name` is in the account's language. No header, parameter or cookie
+changes any of it (measured 2026-12-04, and the web player sends none): the store comes
+from the account. `album.url` is always `/fr-fr/` for the same reason, and is written as-is.
+
+- `resolveGenres` (`genres.go`) names each id of `genre.path` with `genre/get` and
+  `buildFLACTags` writes **one `GENRE` comment per level, root first**. A player that
+  reads a single value gets the broadest one.
+- **A name is written as Qobuz gives it**: `Pop/Rock` is one genre. Nothing is split or
+  joined (`formatGenres` did both, and is now MP3-only: `TCON` is untouched).
+- **It runs when the metadata arrives, before any audio**: in `downloadAlbum`, and for
+  loose tracks in `prepareTrack`, which is the pipeline's single resolver.
+- **`resolveGenres` is the only source of `GENRE`**: it returns the names and they are
+  passed down as a parameter (`genres`) next to the album metadata, which is never
+  written to. `buildFLACTags` writes what it is given and has no fallback, so a flow
+  that passes none writes no `GENRE` and the tests see it. It is skipped only when MP3 was **asked for** (`-q 5`), not when
+  the album is delivered as MP3: an album can open with an MP3-only track and go on in FLAC.
+- **`genreCache` holds every name for the run**, failures included. The album's own genre
+  arrives named, so only its ancestors are asked for: at most two requests for the first
+  album of a genre, usually none after. Not on disk: the names depend on the account's
+  language, and a dry run writes nothing.
+- A level that cannot be named is not guessed at: `GENRE` keeps the album's own genre,
+  and the user is told once. `genre/get`'s own `path` runs leaf first, the reverse of the
+  album's; only the album's is read.
+- Tests: `TestIntegration_GenrePerLevel`, `TestIntegration_GenreLookupFails`,
+  `TestIntegration_GenreOtherRuns`, `TestGenreNames`.
 
 ### Pipeline: links ahead, downloads behind
 

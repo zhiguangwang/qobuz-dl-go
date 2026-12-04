@@ -312,6 +312,12 @@ func (c *Client) GetAlbumMeta(ctx context.Context, id string) (map[string]interf
 	return c.doGet(ctx, "album/get", url.Values{"album_id": {id}})
 }
 
+// GetGenre returns one genre: its name, in the language of the account, and
+// its ancestry as ids.
+func (c *Client) GetGenre(ctx context.Context, id string) (map[string]interface{}, error) {
+	return c.doGet(ctx, "genre/get", url.Values{"genre_id": {id}})
+}
+
 // GetTrackMeta returns track metadata.
 func (c *Client) GetTrackMeta(ctx context.Context, id string) (map[string]interface{}, error) {
 	return c.doGet(ctx, "track/get", url.Values{"track_id": {id}})

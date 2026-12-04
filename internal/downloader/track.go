@@ -38,6 +38,7 @@ type looseTrack struct {
 	meta     map[string]interface{}
 	trackURL map[string]interface{}
 	dir      string
+	genres   []string // the values of its GENRE tag, from resolveGenres
 	trackFmt string
 	title    string
 	idx      int // its position in the batch, for its bar
@@ -121,9 +122,16 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 		}
 	}
 
+	// Here, in the resolver and ahead of the download, so the tags are whole
+	// before the track starts. Only the FLAC tags hold them.
+	var genres []string
+	if album, _ := meta["album"].(map[string]interface{}); album != nil && !isMP3 {
+		genres = d.resolveGenres(ctx, album)
+	}
+
 	if d.Opts.DryRun {
 		d.downloadCover(ctx, nestedStr(meta, "album", "image", "large"), trackDir)
-		d.planTrack(trackDir, trackURL, meta, meta, true, trackFmt)
+		d.planTrack(trackDir, trackURL, meta, meta, genres, true, trackFmt)
 		return nil, nil
 	}
 
@@ -136,14 +144,14 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 		fmt.Fprintf(d.termOut(), "\n\033[1m♫  %s\033[0m  ·  \033[33m%s — %s\033[0m\n\n", title, performer, fileFormat)
 	}
 
-	return &looseTrack{trackID, meta, trackURL, trackDir, trackFmt, title, idx}, nil
+	return &looseTrack{trackID, meta, trackURL, trackDir, genres, trackFmt, title, idx}, nil
 }
 
 // fetchTrack downloads a prepared track with its bar on p, which is nil
 // under the TUI.
 func (d *Downloader) fetchTrack(ctx context.Context, t *looseTrack, p *mpb.Progress) error {
 	bar := d.newBar(p, t.idx, int(nestedFloat(t.meta, "track_number")), t.title, t.trackID)
-	if err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, true, t.trackFmt, bar); err != nil {
+	if err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, t.genres, true, t.trackFmt, bar); err != nil {
 		d.failTrack(bar, t.trackID, err)
 		return err
 	}
@@ -264,6 +272,7 @@ func (d *Downloader) downloadAndTag(
 	trackURLDict map[string]interface{},
 	trackMeta map[string]interface{},
 	albumMeta map[string]interface{},
+	genres []string,
 	isTrack bool,
 	trackFmt string,
 	bar ProgressBar,
@@ -300,7 +309,7 @@ func (d *Downloader) downloadAndTag(
 		}
 		err = d.downloadWithProgress(ctx, fileURL, tmpFile, bar, check)
 		if err == nil {
-			err = d.tagAndRename(tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, isMP3)
+			err = d.tagAndRename(tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, isMP3)
 			if err != nil {
 				os.Remove(tmpFile)
 				return fmt.Errorf("save track: %w", err)
@@ -393,12 +402,12 @@ func (d *Downloader) trackTarget(dir string, trackURLDict, trackMeta, albumMeta 
 // tagAndRename tags the downloaded tmpFile and moves it to finalFile. A
 // tagging failure is reported, and the untagged audio still kept. The error
 // says the track did not reach finalFile, so it must not count as downloaded.
-func (d *Downloader) tagAndRename(tmpFile, dir, finalFile string, trackMeta, albumMeta map[string]interface{}, isTrack, isMP3 bool) error {
+func (d *Downloader) tagAndRename(tmpFile, dir, finalFile string, trackMeta, albumMeta map[string]interface{}, genres []string, isTrack, isMP3 bool) error {
 	var err error
 	if isMP3 {
 		err = tagMP3(tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, d.Opts.EmbedArt)
 	} else {
-		err = tagFLAC(d.termOut(), tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, d.Opts.EmbedArt)
+		err = tagFLAC(d.termOut(), tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, d.Opts.EmbedArt)
 	}
 	if err != nil {
 		fmt.Fprintf(d.termOut(), "\033[31mWarning: could not tag %s: %v\033[0m\n", filepath.Base(finalFile), err)
