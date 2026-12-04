@@ -359,6 +359,61 @@ func TestBuildFLACTags(t *testing.T) {
 	}
 }
 
+// ALBUMARTIST is one comment per main artist of album.artists, in Qobuz's
+// order and spelling; album.artist is only the fallback.
+func TestBuildFLACTags_AlbumArtists(t *testing.T) {
+	entry := func(name string, roles ...string) interface{} {
+		rs := []interface{}{}
+		for _, r := range roles {
+			rs = append(rs, r)
+		}
+		return map[string]interface{}{"name": name, "roles": rs}
+	}
+	single := map[string]interface{}{"name": "Jay Z and Kanye West"}
+	tests := []struct {
+		name  string
+		album map[string]interface{}
+		want  []string
+	}{
+		{"every main artist, in order",
+			map[string]interface{}{"artist": single, "artists": []interface{}{
+				entry("João Gilberto", "main-artist"), entry("Stan Getz", "main-artist")}},
+			[]string{"João Gilberto", "Stan Getz"}},
+		{"main artist among other roles",
+			map[string]interface{}{"artist": single, "artists": []interface{}{
+				entry("Berliner Philharmoniker", "orchestra", "main-artist")}},
+			[]string{"Berliner Philharmoniker"}},
+		{"a name is not split",
+			map[string]interface{}{"artist": single, "artists": []interface{}{
+				entry("Tyler, The Creator", "main-artist"), entry("Simon & Garfunkel", "main-artist")}},
+			[]string{"Tyler, The Creator", "Simon & Garfunkel"}},
+		{"other roles are left out",
+			map[string]interface{}{"artist": single, "artists": []interface{}{
+				entry("MickeyG", "main-artist"), entry("Pump Fiction", "remixer"), entry("Mickey Bo", "main-artist")}},
+			[]string{"MickeyG", "Mickey Bo"}},
+		{"no main artist in the list",
+			map[string]interface{}{"artist": single, "artists": []interface{}{entry("Pump Fiction", "remixer")}},
+			[]string{"Jay Z and Kanye West"}},
+		{"empty list", map[string]interface{}{"artist": single, "artists": []interface{}{}},
+			[]string{"Jay Z and Kanye West"}},
+		{"no list", map[string]interface{}{"artist": single}, []string{"Jay Z and Kanye West"}},
+		{"nothing at all", map[string]interface{}{}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildFLACTags(map[string]interface{}{"title": "x"}, tt.album, nil, false)["ALBUMARTIST"]
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("album download: ALBUMARTIST = %q, want %q", got, tt.want)
+			}
+			lone := map[string]interface{}{"title": "x", "album": tt.album}
+			got = buildFLACTags(lone, nil, nil, true)["ALBUMARTIST"]
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("lone track: ALBUMARTIST = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // A field Qobuz does not send must not become an empty or zero tag.
 func TestBuildFLACTags_MissingFieldsLeaveNoTag(t *testing.T) {
 	tags := buildFLACTags(map[string]interface{}{"title": "x"}, map[string]interface{}{}, nil, false)

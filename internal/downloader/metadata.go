@@ -96,6 +96,28 @@ func (t vorbisTags) lines() []string {
 	return out
 }
 
+// albumArtists returns the values of ALBUMARTIST: the name of every entry of
+// album.artists that Qobuz marks as a main artist, in its order, each written
+// as given. The list also holds remixers and the like, which are not whose
+// album it is. album.artist is a single name, sometimes one of the main
+// artists and sometimes a pair of them made up for display ("Jay Z and Kanye
+// West"); it is used only when the list names no main artist.
+func albumArtists(album map[string]interface{}) []string {
+	var names []string
+	list, _ := album["artists"].([]interface{})
+	for _, e := range list {
+		artist, _ := e.(map[string]interface{})
+		roles, _ := artist["roles"].([]interface{})
+		if name := nestedStr(artist, "name"); name != "" && slices.Contains(roles, interface{}("main-artist")) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return []string{nestedStr(album, "artist", "name")}
+	}
+	return names
+}
+
 // buildFLACTags returns the tags of one track. genres are the values of
 // GENRE, broadest first, as resolveGenres returned them for the album: they
 // are not in the metadata, which names only the album's own genre.
@@ -129,7 +151,7 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 			performer = nestedStr(album, "artist", "name")
 		}
 		t.set("ARTIST", performer)
-		t.set("ALBUMARTIST", nestedStr(album, "artist", "name"))
+		t.set("ALBUMARTIST", albumArtists(album)...)
 		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
 		t.set("ALBUM", nestedStr(album, "title"))
 		t.set("DATE", nestedStr(album, "release_date_original"))
@@ -140,7 +162,7 @@ func buildFLACTags(track, album map[string]interface{}, genres []string, isTrack
 			performer = nestedStr(album, "artist", "name")
 		}
 		t.set("ARTIST", performer)
-		t.set("ALBUMARTIST", nestedStr(album, "artist", "name"))
+		t.set("ALBUMARTIST", albumArtists(album)...)
 		t.set("TRACKTOTAL", fmt.Sprintf("%v", nestedFloat(album, "tracks_count")))
 		t.set("ALBUM", nestedStr(album, "title"))
 		if rd, _ := album["release_date_original"].(string); rd != "" {

@@ -383,6 +383,24 @@ from the account. `album.url` is always `/fr-fr/` for the same reason, and is wr
 - Tests: `TestIntegration_GenrePerLevel`, `TestIntegration_GenreLookupFails`,
   `TestIntegration_GenreOtherRuns`, `TestGenreNames`.
 
+### ALBUMARTIST: one comment per main artist of `album.artists`
+
+`album.artist` is a single name and not a dependable one: sometimes a pair made up for
+display ("Jay Z and Kanye West", with its own id), sometimes just one of several (Stan Getz
+for Getz/Gilberto). `album.artists` is the structured list, each entry with `roles`
+(measured 2026-12-04 on 11 albums).
+
+- `albumArtists` (`metadata.go`) writes **one `ALBUMARTIST` per entry whose roles include
+  `main-artist`**, in Qobuz's order, the name as given. Other roles (`remixer`) are not
+  whose album it is. `album.artist.name` is only the fallback when the list names none.
+- FLAC only: `TPE2` still holds `album.artist.name`, and so do the `{artist}` placeholder
+  and the folder name.
+- **`ARTIST` is still `track.performer.name`, one value**, which is only the first main
+  artist. The co-artists of a track exist only in `track.performers`, free text whose
+  spellings differ from the structured names ("Jay-Z" / "Jay Z") and whose names can hold
+  its separators ("Tyler, The Creator, MainArtist"). Not parsed, until decided otherwise.
+- Test: `TestBuildFLACTags_AlbumArtists`.
+
 ### Pipeline: links ahead, downloads behind
 
 Album (`runTrackJobs`), playlist and CSV (`downloadTrackBatch`) are the same pipeline:
