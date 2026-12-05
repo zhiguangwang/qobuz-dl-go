@@ -132,12 +132,14 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 
 	if d.Opts.DryRun {
 		d.downloadCover(ctx, nestedStr(meta, "album", "image", "large"), trackDir)
+		d.saveDescription(albumOf(meta), trackDir)
 		d.planTrack(trackDir, trackURL, meta, meta, genres, true, trackFmt)
 		return nil, nil
 	}
 
 	// Before the download, not alongside it: the tagger reads it to embed.
 	d.downloadCover(ctx, nestedStr(meta, "album", "image", "large"), trackDir)
+	d.saveDescription(albumOf(meta), trackDir)
 
 	if d.tui != nil {
 		d.tui.Send(ui.MsgAlbum{Title: title, Artist: performer, Format: fileFormat, Tracks: 1})
@@ -519,4 +521,10 @@ func unservable(info map[string]interface{}) error {
 		return errors.New("no download URL is offered")
 	}
 	return nil
+}
+
+// albumOf is the album a track's metadata carries, nil when it has none.
+func albumOf(track map[string]interface{}) map[string]interface{} {
+	album, _ := track["album"].(map[string]interface{})
+	return album
 }

@@ -190,9 +190,10 @@ func (d *Downloader) shouldSkipAlbum(meta map[string]interface{}, albumID string
 }
 
 // downloadAlbumExtras fetches the cover image and booklet PDF when present and
-// not disabled by Options.
+// not disabled by Options, and saves the album's description.
 func (d *Downloader) downloadAlbumExtras(ctx context.Context, meta map[string]interface{}, albumDir string) {
 	d.downloadCover(ctx, nestedStr(meta, "image", "large"), albumDir)
+	d.saveDescription(meta, albumDir)
 	if goodies, ok := meta["goodies"].([]interface{}); ok && len(goodies) > 0 {
 		if g, ok := goodies[0].(map[string]interface{}); ok {
 			if pdfURL, _ := g["url"].(string); pdfURL != "" {
@@ -212,6 +213,35 @@ func (d *Downloader) downloadCover(ctx context.Context, imgURL, dir string) {
 		imgURL = strings.Replace(imgURL, "_600.", "_org.", 1)
 	}
 	d.downloadExtra(ctx, imgURL, filepath.Join(dir, coverFile))
+}
+
+// saveDescription writes the album's description, when it has one, as
+// description.txt in dir, next to the cover. The text is written as Qobuz
+// sends it, markup included. Like the cover, a file already there is kept,
+// and it only takes its name once whole. A failure is reported and costs
+// nothing else: the tracks still download.
+func (d *Downloader) saveDescription(album map[string]interface{}, dir string) {
+	text, _ := album["description"].(string)
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	dest := filepath.Join(dir, descFile)
+	if d.Opts.DryRun {
+		d.planWrite(dest)
+		return
+	}
+	if onDisk(dest) {
+		return
+	}
+	tmp := dest + ".tmp"
+	err := os.WriteFile(tmp, []byte(text), 0644)
+	if err == nil {
+		err = os.Rename(tmp, dest)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		fmt.Fprintf(d.termOut(), "\033[31mError writing %s: %v\033[0m\n", descFile, err)
+	}
 }
 
 // discDigits is how many digits the "Disc N" folders of the album number

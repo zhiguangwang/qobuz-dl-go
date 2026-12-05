@@ -86,6 +86,7 @@ func TestIntegration_DryRunPlanIsWhatARunWrites(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			q := newFakeQobuz(t, c.tracks)
+			q.description = "<p>Recorded in a living room, one song a day.</p>"
 			root := filepath.Join(t.TempDir(), "library") // does not exist yet
 			db := filepath.Join(t.TempDir(), "downloads.db")
 			opts := func(dry bool) func(*Options) {

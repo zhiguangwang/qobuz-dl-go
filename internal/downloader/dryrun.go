@@ -125,6 +125,19 @@ func (d *Downloader) planExtra(rawURL, dest string) {
 	d.dryf("            from %s", rawURL)
 }
 
+// planWrite is the dry run of a file the run writes itself, with nothing to
+// fetch: the album's description.
+func (d *Downloader) planWrite(dest string) {
+	if _, first := d.plan.claim(dest, ""); !first {
+		return
+	}
+	if onDisk(dest) {
+		d.dryf("keep      %s (already on disk)", dest)
+		return
+	}
+	d.dryf("write     %s", dest)
+}
+
 // planAlbumTracks is the dry run of collectTrackJobs + runTrackJobs: the same
 // skip check and the same link per track, in album order.
 func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, genres []string, trackFmt string, asked urlAnswers) {

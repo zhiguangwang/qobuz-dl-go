@@ -101,6 +101,9 @@ type fakeQobuz struct {
 	blockAll   bool         // every API request answers 403 USER_BLOCKED
 	blockLink  map[int]bool // track IDs whose track/getFileUrl answers 403 USER_BLOCKED
 	clients    []string     // "path|User-Agent|Sec-Ch-Ua|-Mobile|-Platform" of every request, whatever it was for
+	// description is the album's "description", in album/get and in the album
+	// of track/get. Empty by default, as for an album that has none.
+	description string
 }
 
 func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
@@ -209,6 +212,7 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 		"tracks_count":          float64(len(q.tracks)),
 		"artist":                map[string]interface{}{"name": "Test Artist"},
 		"image":                 map[string]interface{}{"large": q.srv.URL + "/img/cover.jpg"},
+		"description":           q.description,
 		"tracks":                map[string]interface{}{"items": items},
 		"genre":                 fakeGenre(),
 		"genres_list":           fakeGenresList(),
@@ -274,6 +278,7 @@ func (q *fakeQobuz) handleTrackGet(w http.ResponseWriter, r *http.Request) {
 				"tracks_count":          float64(len(q.tracks)),
 				"artist":                map[string]interface{}{"name": "Test Artist"},
 				"image":                 map[string]interface{}{"large": q.srv.URL + "/img/cover.jpg"},
+				"description":           q.description,
 				"genre":                 fakeGenre(),
 				"genres_list":           fakeGenresList(),
 			},
@@ -582,6 +587,65 @@ func TestIntegration_DownloadAlbum(t *testing.T) {
 	// resolveFormat's answer for the first track used to be asked for again.
 	if want := []string{"101@7", "102@7", "103@7"}; !slices.Equal(q.fileReqs, want) {
 		t.Errorf("getFileUrl requests = %v, want %v", q.fileReqs, want)
+	}
+}
+
+// TestIntegration_AlbumDescription: an album's description is saved as
+// description.txt next to the cover, byte for byte; an album without one gets
+// no file, and a file already there is kept.
+func TestIntegration_AlbumDescription(t *testing.T) {
+	const text = "<p>Enregistré à Reykjavík, une chanson par jour.</p>\n<p>Café</p>"
+	file := "Test Artist - Test Album/" + descFile
+	album := func(d *Downloader, dir string) error { return d.downloadAlbum(context.Background(), "alb1", dir) }
+	track := func(d *Downloader, dir string) error {
+		return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/track/102"})
+	}
+	cases := []struct {
+		name        string
+		description string
+		existing    string // what description.txt holds before the run, if anything
+		run         func(*Downloader, string) error
+		want        string // its content after the run; "" for no file
+	}{
+		{"album", text, "", album, text},
+		{"single track", text, "", track, text},
+		{"no description", "", "", album, ""},
+		{"only whitespace", " \n\t", "", album, ""},
+		{"already there", text, "my own notes", album, "my own notes"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, threeTracks())
+			q.description = c.description
+			d, dir := newTestDownloader(t, q, nil)
+			path := filepath.Join(dir, filepath.FromSlash(file))
+			if c.existing != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(c.existing), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			captureStdout(t, func() { err = c.run(d, dir) })
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			got, err := os.ReadFile(path)
+			if c.want == "" {
+				if err == nil {
+					t.Errorf("%s was written with %q", descFile, got)
+				}
+			} else if err != nil || string(got) != c.want {
+				t.Errorf("%s = %q (err %v), want %q", descFile, got, err, c.want)
+			}
+			for _, f := range relFiles(t, dir) {
+				if strings.Contains(f, ".tmp") {
+					t.Errorf("temporary file left behind: %s", f)
+				}
+			}
+		})
 	}
 }
 

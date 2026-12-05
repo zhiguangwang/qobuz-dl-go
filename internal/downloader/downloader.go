@@ -27,6 +27,7 @@ const (
 	qlDowngrade = "FormatRestrictedByFormatAvailability"
 	coverFile   = "cover.jpg"
 	bookletFile = "booklet.pdf"
+	descFile    = "description.txt"
 )
 
 // Qualities maps a Qobuz format id to its human label. Exported so the CLI

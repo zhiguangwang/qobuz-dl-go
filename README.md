@@ -154,7 +154,10 @@ Radiohead - In Rainbows (2007) [24B-96kHz]/
   01. 15 Step.flac
   02. Bodysnatchers.flac
   cover.jpg
+  description.txt
 ```
+
+`description.txt` is Qobuz's own text about the album, saved when it has one.
 
 That's it. Everything below is optional.
 

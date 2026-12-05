@@ -490,6 +490,24 @@ files that predate a change.
   they inject `git describe`. A `v3` tag needs `/v3` here and in every import.
 - FLAC only: ID3 has no such field. Test: `TestIntegration_VendorNamesTheVersion`.
 
+### `description.txt`: the album's description, next to the cover
+
+`album.description` with content is saved as `description.txt` in the folder `cover.jpg`
+goes to (`saveDescription`, called beside `downloadCover` in both flows: the album's
+metadata, and `track.album` for a loose track).
+
+- **Written as Qobuz sends it**, markup included (it can hold `<p>` and the like): nothing
+  is stripped or converted. Empty or only whitespace → no file.
+- **A file already there is kept**, like the cover: it may hold the user's own edits.
+- It goes through `.tmp` and a rename; a failure is printed and the tracks still download.
+- It is not tied to `--no-cover`, and there is no flag to turn it off.
+- Dry run: `planWrite` prints a `write` line; like the M3U, it is not counted among the
+  files "to fetch".
+- **Not measured**: whether `track/get`'s album carries a description. If it does not, a
+  loose track simply gets no file.
+- Tests: `TestIntegration_AlbumDescription`, and every case of
+  `TestIntegration_DryRunPlanIsWhatARunWrites` has a description.
+
 ### Pipeline: links ahead, downloads behind
 
 Album (`runTrackJobs`), playlist and CSV (`downloadTrackBatch`) are the same pipeline:
