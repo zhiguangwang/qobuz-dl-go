@@ -20,10 +20,30 @@ import (
 )
 
 const (
-	baseURL   = "https://www.qobuz.com/api.json/0.2/"
-	userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:83.0) Gecko/20100101 Firefox/83.0"
-	resetMsg  = "Reset your credentials with 'qobuz-dl --reset'"
+	baseURL  = "https://www.qobuz.com/api.json/0.2/"
+	resetMsg = "Reset your credentials with 'qobuz-dl --reset'"
+
+	// The headers every request to Qobuz carries: the API, the CDN and the
+	// bundle scrape. They go together: the three Sec-Ch-Ua headers are the
+	// ones Chrome sends unasked, always all three, and their version and
+	// platform have to be the ones User-Agent names.
+	userAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+	secChUa         = `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"`
+	secChUaMobile   = "?0"
+	secChUaPlatform = `"Windows"` // the quotes are part of the value
 )
+
+// SetBrowserHeaders sets User-Agent and the three Sec-Ch-Ua headers Chrome
+// sends by default (Sec-Ch-Ua, -Mobile, -Platform) on req. Every request to
+// Qobuz goes through it, so the API calls, the audio and the bundle scrape
+// name the same client; without it net/http sends "Go-http-client/1.1".
+// LRCLIB is not Qobuz and keeps its own User-Agent, which it asks for.
+func SetBrowserHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Sec-Ch-Ua", secChUa)
+	req.Header.Set("Sec-Ch-Ua-Mobile", secChUaMobile)
+	req.Header.Set("Sec-Ch-Ua-Platform", secChUaPlatform)
+}
 
 // Client is a Qobuz API client. Methods accept ctx as their first parameter
 // for cancellation; the Client itself does not store a context.
@@ -76,7 +96,7 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, params 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
+	SetBrowserHeaders(req)
 	req.Header.Set("X-App-Id", c.AppID)
 	if body != "" {
 		req.Header.Set("Content-Type", "text/plain;charset=UTF-8")

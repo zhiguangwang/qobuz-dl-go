@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
 )
 
@@ -51,6 +52,7 @@ func Fetch(ctx context.Context) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	api.SetBrowserHeaders(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("get login page: %w", err)
@@ -71,6 +73,7 @@ func Fetch(ctx context.Context) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	api.SetBrowserHeaders(req2)
 	resp2, err := client.Do(req2)
 	if err != nil {
 		return nil, fmt.Errorf("get bundle.js: %w", err)

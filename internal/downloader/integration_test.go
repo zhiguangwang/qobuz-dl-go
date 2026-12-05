@@ -98,6 +98,7 @@ type fakeQobuz struct {
 	genreReqs  []string     // the genre_id of every genre/get request
 	gone       map[int]int  // track ID → audio requests still to answer 410 Gone, as for an expired link
 	damaged    map[int]int  // track ID → audio responses still to send whole but with one byte wrong
+	clients    []string     // "path|User-Agent|Sec-Ch-Ua|-Mobile|-Platform" of every request, whatever it was for
 }
 
 func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
@@ -141,7 +142,13 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Write([]byte{0xFF, 0xD8, 0xFF, 0xE0, 'J', 'F', 'I', 'F', 0xFF, 0xD9})
 	})
-	q.srv = httptest.NewServer(mux)
+	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q.mu.Lock()
+		q.clients = append(q.clients, r.URL.Path+"|"+r.Header.Get("User-Agent")+"|"+r.Header.Get("Sec-Ch-Ua")+
+			"|"+r.Header.Get("Sec-Ch-Ua-Mobile")+"|"+r.Header.Get("Sec-Ch-Ua-Platform"))
+		q.mu.Unlock()
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(q.srv.Close)
 	return q
 }
@@ -556,6 +563,47 @@ func TestIntegration_DownloadAlbum(t *testing.T) {
 	// resolveFormat's answer for the first track used to be asked for again.
 	if want := []string{"101@7", "102@7", "103@7"}; !slices.Equal(q.fileReqs, want) {
 		t.Errorf("getFileUrl requests = %v, want %v", q.fileReqs, want)
+	}
+}
+
+// TestIntegration_EveryRequestNamesTheSameClient: the API calls, the audio
+// and the cover all carry the same User-Agent and Sec-Ch-Ua headers. The audio and
+// the extras used to go out as "Go-http-client/1.1" next to an API that
+// claimed to be a browser.
+func TestIntegration_EveryRequestNamesTheSameClient(t *testing.T) {
+	q := newFakeQobuz(t, threeTracks())
+	d, dir := newTestDownloader(t, q, nil)
+
+	if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+		t.Fatalf("downloadAlbum: %v", err)
+	}
+
+	const (
+		ua   = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+		chUa = `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"`
+	)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	kinds := map[string]bool{}
+	for _, c := range q.clients {
+		path, headers, _ := strings.Cut(c, "|")
+		if headers != ua+"|"+chUa+`|?0|"Windows"` {
+			t.Errorf("%s was sent with %q", path, headers)
+		}
+		switch {
+		case strings.HasPrefix(path, "/api.json/"):
+			kinds["api"] = true
+		case strings.Contains(path, "cover"):
+			kinds["cover"] = true
+		default:
+			kinds["audio"] = true
+		}
+	}
+	// A kind that never shows up was not checked.
+	for _, k := range []string{"api", "audio", "cover"} {
+		if !kinds[k] {
+			t.Errorf("no %s request reached the server: %v", k, q.clients)
+		}
 	}
 }
 

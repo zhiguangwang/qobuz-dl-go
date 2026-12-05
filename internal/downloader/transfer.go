@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
 )
 
@@ -234,6 +235,7 @@ func buildRangeRequest(ctx context.Context, rawURL string, offset int64, validat
 	if err != nil {
 		return nil, err
 	}
+	api.SetBrowserHeaders(req)
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 		if validator != "" {
@@ -442,6 +444,7 @@ func (d *Downloader) downloadExtra(ctx context.Context, rawURL, dest string) {
 		fmt.Fprintf(d.termOut(), "\033[31mCould not create request for %s: %v\033[0m\n", filepath.Base(dest), err)
 		return
 	}
+	api.SetBrowserHeaders(req)
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
 		fmt.Fprintf(d.termOut(), "\033[31mCould not download %s: %v\033[0m\n", filepath.Base(dest), err)

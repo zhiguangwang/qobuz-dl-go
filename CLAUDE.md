@@ -271,6 +271,26 @@ shows the metadata of an album without downloading it.
 - `--debug` takes a value: `--debug dl <URL>` would name the log `dl`, so a command name
   is refused as the file name.
 
+### Every request to Qobuz names the same client
+
+`api.SetBrowserHeaders` sets `User-Agent`, `Sec-Ch-Ua`, `Sec-Ch-Ua-Mobile` and
+`Sec-Ch-Ua-Platform` (Chrome 158 on Windows, chosen by the user, 2026-12-05) on every
+request to Qobuz: the API, the audio, the extras and the
+bundle scrape. Before, the API claimed Firefox 83 and the CDN requests went out as
+`Go-http-client/1.1`, with no header set at all.
+
+- **A new request to Qobuz calls it**; nothing sets the headers at the transport.
+- **The values go together**: the three `Sec-Ch-Ua` headers are Chromium-only, Chrome
+  sends all three unasked, and they carry the version and platform `User-Agent` names.
+  Change one, change the others.
+- **No other client hint**: Chrome sends the rest (`-Platform-Version`, `-Arch`,
+  `-Full-Version-List`…) only to a server that asked with `Accept-CH`.
+- **LRCLIB keeps `qobuz-dl-go`**: it asks clients to identify themselves.
+- It is four headers, not a browser: no `Origin`, `Referer` or `Sec-Fetch-*`, and the TLS
+  handshake is Go's.
+- Test: `TestIntegration_EveryRequestNamesTheSameClient` (API, audio and cover).
+  `bundle.Fetch` is not covered: its `baseURL` is a const and no test reaches it.
+
 ### Download directory
 
 Priority: `-d` flag > `download_dir` in `config.ini` > `./qobuz-downloader`.
