@@ -105,6 +105,10 @@ type fakeQobuz struct {
 	// of track/get. Empty by default, as for an album that has none.
 	description string
 	albumBody   []byte // the last album/get response, as sent
+	// sizedCover names the cover as Qobuz does, ".../cover_600.jpg", with the
+	// original beside it as "cover_org.jpg". Off, the cover has one size.
+	sizedCover bool
+	smallFails bool // the 600 px cover answers 500
 }
 
 func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
@@ -148,6 +152,18 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Write([]byte{0xFF, 0xD8, 0xFF, 0xE0, 'J', 'F', 'I', 'F', 0xFF, 0xD9})
 	})
+	mux.HandleFunc("/img/cover_600.jpg", func(w http.ResponseWriter, r *http.Request) {
+		q.record(r.URL.Path)
+		if q.smallFails {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Write(fakeSmallCover)
+	})
+	mux.HandleFunc("/img/cover_org.jpg", func(w http.ResponseWriter, r *http.Request) {
+		q.record(r.URL.Path)
+		w.Write(fakeOrgCover)
+	})
 	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q.mu.Lock()
 		q.clients = append(q.clients, r.URL.Path+"|"+r.Header.Get("User-Agent")+"|"+r.Header.Get("Sec-Ch-Ua")+
@@ -162,6 +178,20 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 	}))
 	t.Cleanup(q.srv.Close)
 	return q
+}
+
+// The two sizes of a sizedCover, told apart by their bytes.
+var (
+	fakeSmallCover = []byte{0xFF, 0xD8, 0xFF, 0xE0, 's', 'm', 'a', 'l', 'l', 0xFF, 0xD9}
+	fakeOrgCover   = append([]byte{0xFF, 0xD8, 0xFF, 0xE0, 'o', 'r', 'g'}, make([]byte, 4096)...)
+)
+
+// coverURL is the album's image.large.
+func (q *fakeQobuz) coverURL() string {
+	if q.sizedCover {
+		return q.srv.URL + "/img/cover_600.jpg"
+	}
+	return q.srv.URL + "/img/cover.jpg"
 }
 
 func (q *fakeQobuz) record(path string) {
@@ -212,7 +242,7 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 		"release_date_original": "2021-05-04",
 		"tracks_count":          float64(len(q.tracks)),
 		"artist":                map[string]interface{}{"name": "Test Artist"},
-		"image":                 map[string]interface{}{"large": q.srv.URL + "/img/cover.jpg"},
+		"image":                 map[string]interface{}{"large": q.coverURL()},
 		"description":           q.description,
 		"tracks":                map[string]interface{}{"items": items},
 		"genre":                 fakeGenre(),
@@ -287,7 +317,7 @@ func (q *fakeQobuz) handleTrackGet(w http.ResponseWriter, r *http.Request) {
 				"release_date_original": "2021-05-04",
 				"tracks_count":          float64(len(q.tracks)),
 				"artist":                map[string]interface{}{"name": "Test Artist"},
-				"image":                 map[string]interface{}{"large": q.srv.URL + "/img/cover.jpg"},
+				"image":                 map[string]interface{}{"large": q.coverURL()},
 				"description":           q.description,
 				"genre":                 fakeGenre(),
 				"genres_list":           fakeGenresList(),

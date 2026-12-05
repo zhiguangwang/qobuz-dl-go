@@ -191,6 +191,9 @@ func TestIntegration_DryRunReports(t *testing.T) {
 		{"embedded art on a multi-disc album", twoDiscTracks(), nil, func(o *Options) { o.EmbedArt = true }, []string{
 			"embed   cover art\n[dry-run] mkdir", "Disc 2", "embed   cover art\n[dry-run] summary",
 		}},
+		// With the original as cover.jpg, the tracks embed the 600 px one.
+		{"embedded art beside an original cover", threeTracks(), func(q *fakeQobuz) { q.sizedCover = true },
+			func(o *Options) { o.EmbedArt, o.OGCover = true, true }, []string{"cover_org.jpg", "embed   cover art (600 px, not cover.jpg)"}},
 		{"embedded art without a cover", threeTracks(), nil, func(o *Options) { o.EmbedArt, o.NoCover = true, true }, []string{"embed   nothing"}},
 	}
 	for _, c := range cases {

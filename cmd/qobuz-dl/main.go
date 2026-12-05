@@ -76,11 +76,11 @@ Options:
   -v, --version      Print version and exit
   -d <dir>           Download directory
   -q <quality>       Quality: 5=MP3, 6=LOSSLESS, 7=24B<96k, 27=24B>96k
-  --embed-art        Embed cover art in files
+  --embed-art        Embed cover art in files (600 px)
   --albums-only      Skip singles/EPs
   --no-m3u           Skip M3U playlist creation
   --no-fallback      Disable quality fallback
-  --og-cover         Use original cover quality
+  --og-cover         Save cover.jpg at its original size
   --no-cover         Skip cover art download
   --no-db            Bypass downloads database
   --workers N        Concurrent track downloads per album (overrides 'workers' in config.ini; default 3)

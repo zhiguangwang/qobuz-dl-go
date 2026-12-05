@@ -233,7 +233,10 @@ func (d *Downloader) planTrack(dir string, info, track, album map[string]interfa
 	if d.Opts.EmbedArt {
 		// Where readCover looks: a multi-disc album keeps its one cover
 		// above the "Disc N" folders.
-		if slices.ContainsFunc(coverCandidates(dir), d.plan.has) || findCover(dir) != "" {
+		if d.embedsSmallCover(coverURL(track, album, isTrack)) {
+			// Fetched for the tags alone: cover.jpg is the original.
+			d.dryf("  embed   cover art (600 px, not cover.jpg)")
+		} else if slices.ContainsFunc(coverCandidates(dir), d.plan.has) || findCover(dir) != "" {
 			d.dryf("  embed   cover art")
 		} else {
 			d.dryf("  \033[33membed   nothing: there would be no cover to embed\033[0m")

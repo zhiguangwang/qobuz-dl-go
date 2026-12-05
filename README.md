@@ -621,8 +621,8 @@ They can go before the command, after it or after its arguments (see
 |---|---|
 | `-d <dir>` | Save to this folder instead of the configured one |
 | `-q <5\|6\|7\|27>` | Audio quality (see table above) |
-| `--embed-art` | Put cover art inside the audio files |
-| `--og-cover` | Download the cover at maximum resolution |
+| `--embed-art` | Put cover art inside the audio files (always the 600 px image, also with `--og-cover`) |
+| `--og-cover` | Download `cover.jpg` at maximum resolution |
 | `--no-cover` | Don't download cover art at all |
 | `--albums-only` | Skip singles and EPs |
 | `--smart-discog` | Also skip live albums and compilations |

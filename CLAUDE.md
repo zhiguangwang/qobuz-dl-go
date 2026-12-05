@@ -538,6 +538,31 @@ only that.
   `TestNoFolderIsRefusedWhereItCannotApply`); that `--no-folder` needs an existing `-d`
   is not covered.
 
+### The embedded cover is the 600 px one, also with `--og-cover`
+
+The taggers embed `cover.jpg`, and with `--og-cover` that is the original: several
+megabytes at 4000×4000 for some albums, once per track. Asked for by the user,
+2026-12-05: `--og-cover` decides what `cover.jpg` is, not what goes into the files.
+
+- With `--embed-art`, `--og-cover` and no `--no-cover` (`embedsSmallCover`),
+  `fetchEmbedArt` gets `image.large` — the `_600` URL — **into memory, never onto the
+  disk**, and it goes down to the taggers as a parameter (`art`), like `genres`. No
+  second file in the folder, nothing for the dry run to write or a killed run to leave.
+- **Any other combination is as before**: the taggers read `cover.jpg`, so without
+  `--og-cover` a cover the user replaced by hand is still what is embedded. With it, a
+  `cover.jpg` already there is kept but no longer embedded.
+- **A failed fetch embeds nothing**, with one warning: the original in its place is what
+  this avoids. A Ctrl+C there is not reported.
+- An album asks once, after `collectTrackJobs` and only if a track is left to download.
+  A loose track asks in `prepareTrack`; `artCache` keeps **the last image only**, which
+  is enough for an album's tracks in a row and does not grow with a playlist.
+- An image URL without `_600.` has no original to tell apart: nothing is fetched twice.
+- Dry run: `embed   cover art (600 px, not cover.jpg)`; the image is not requested.
+- **Not measured**: the size of Qobuz's `_600` images.
+- Tests: `TestIntegration_OriginalCoverIsNotEmbedded`,
+  `TestIntegration_NoEmbedCoverForAnAlbumOnDisk`. The MP3 `APIC` path takes the same
+  bytes (`embedSource`) but no test downloads an MP3 with both flags.
+
 ### `description.txt`: the album's description, next to the cover
 
 `album.description` with content is saved as `description.txt` in the folder `cover.jpg`

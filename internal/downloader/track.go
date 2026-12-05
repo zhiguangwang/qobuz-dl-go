@@ -40,6 +40,7 @@ type looseTrack struct {
 	trackURL map[string]interface{}
 	dir      string
 	genres   []string // the values of its GENRE tag, from resolveGenres
+	art      []byte   // the cover to embed when it is not cover.jpg, from fetchEmbedArt
 	trackFmt string
 	title    string
 	idx      int // its position in the batch, for its bar
@@ -139,6 +140,7 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 
 	// Before the download, not alongside it: the tagger reads it to embed.
 	d.downloadCover(ctx, nestedStr(meta, "album", "image", "large"), trackDir)
+	art := d.fetchEmbedArt(ctx, coverURL(meta, meta, true))
 	d.saveDescription(albumOf(meta), trackDir)
 
 	if d.tui != nil {
@@ -147,14 +149,14 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 		fmt.Fprintf(d.termOut(), "\n\033[1m♫  %s\033[0m  ·  \033[33m%s — %s\033[0m\n\n", title, performer, fileFormat)
 	}
 
-	return &looseTrack{trackID, meta, trackURL, trackDir, genres, trackFmt, title, idx}, nil
+	return &looseTrack{trackID, meta, trackURL, trackDir, genres, art, trackFmt, title, idx}, nil
 }
 
 // fetchTrack downloads a prepared track with its bar on p, which is nil
 // under the TUI.
 func (d *Downloader) fetchTrack(ctx context.Context, t *looseTrack, p *mpb.Progress) error {
 	bar := d.newBar(p, t.idx, int(nestedFloat(t.meta, "track_number")), t.title, t.trackID)
-	if err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, t.genres, true, t.trackFmt, bar); err != nil {
+	if err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, t.genres, t.art, true, t.trackFmt, bar); err != nil {
 		d.failTrack(bar, t.trackID, err)
 		return err
 	}
@@ -276,6 +278,7 @@ func (d *Downloader) downloadAndTag(
 	trackMeta map[string]interface{},
 	albumMeta map[string]interface{},
 	genres []string,
+	art []byte,
 	isTrack bool,
 	trackFmt string,
 	bar ProgressBar,
@@ -312,7 +315,7 @@ func (d *Downloader) downloadAndTag(
 		}
 		err = d.downloadWithProgress(ctx, fileURL, tmpFile, bar, check)
 		if err == nil {
-			err = d.tagAndRename(tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, isMP3)
+			err = d.tagAndRename(tmpFile, dir, finalFile, trackMeta, albumMeta, genres, art, isTrack, isMP3)
 			if err != nil {
 				os.Remove(tmpFile)
 				return fmt.Errorf("save track: %w", err)
@@ -408,12 +411,19 @@ func (d *Downloader) trackTarget(dir string, trackURLDict, trackMeta, albumMeta 
 // tagAndRename tags the downloaded tmpFile and moves it to finalFile. A
 // tagging failure is reported, and the untagged audio still kept. The error
 // says the track did not reach finalFile, so it must not count as downloaded.
-func (d *Downloader) tagAndRename(tmpFile, dir, finalFile string, trackMeta, albumMeta map[string]interface{}, genres []string, isTrack, isMP3 bool) error {
+//
+// art is the cover to embed when that is not cover.jpg (fetchEmbedArt). Nil
+// where it should be one, the fetch failed and said so: nothing is embedded.
+func (d *Downloader) tagAndRename(tmpFile, dir, finalFile string, trackMeta, albumMeta map[string]interface{}, genres []string, art []byte, isTrack, isMP3 bool) error {
+	embed := d.Opts.EmbedArt
+	if art == nil && d.embedsSmallCover(coverURL(trackMeta, albumMeta, isTrack)) {
+		embed = false
+	}
 	var err error
 	if isMP3 {
-		err = tagMP3(tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, d.Opts.EmbedArt)
+		err = tagMP3(tmpFile, dir, finalFile, trackMeta, albumMeta, isTrack, embed, art)
 	} else {
-		err = tagFLAC(d.termOut(), vendorString(d.Opts.Version), tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, d.Opts.EmbedArt)
+		err = tagFLAC(d.termOut(), vendorString(d.Opts.Version), tmpFile, dir, finalFile, trackMeta, albumMeta, genres, isTrack, embed, art)
 	}
 	if err != nil {
 		fmt.Fprintf(d.termOut(), "\033[31mWarning: could not tag %s: %v\033[0m\n", filepath.Base(finalFile), err)

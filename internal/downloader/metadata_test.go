@@ -177,7 +177,7 @@ func TestWriteID3v23_HasHeader(t *testing.T) {
 		"TALB": "My Album",
 		"TRCK": "1/10",
 	}
-	if err := writeID3v23(tmp, tags, false, ""); err != nil {
+	if err := writeID3v23(tmp, tags, false, nil, ""); err != nil {
 		t.Fatalf("writeID3v23: %v", err)
 	}
 
@@ -204,7 +204,7 @@ func TestWriteID3v23_SkipsExistingID3(t *testing.T) {
 	copy(fakeID3[30:], []byte("\xff\xfbtest audio"))
 	os.WriteFile(tmp, fakeID3, 0644)
 
-	if err := writeID3v23(tmp, map[string]string{"TIT2": "New"}, false, ""); err != nil {
+	if err := writeID3v23(tmp, map[string]string{"TIT2": "New"}, false, nil, ""); err != nil {
 		t.Fatalf("writeID3v23: %v", err)
 	}
 	data, _ := os.ReadFile(tmp)
@@ -230,7 +230,7 @@ func TestWriteID3v23_SizeCoversEmbeddedCover(t *testing.T) {
 	cover := []byte("JPEGDATA")
 	os.WriteFile(filepath.Join(dir, "cover.jpg"), cover, 0644)
 
-	if err := writeID3v23(tmp, map[string]string{"TIT2": "New"}, true, dir); err != nil {
+	if err := writeID3v23(tmp, map[string]string{"TIT2": "New"}, true, nil, dir); err != nil {
 		t.Fatalf("writeID3v23: %v", err)
 	}
 	data, _ := os.ReadFile(tmp)
@@ -828,7 +828,7 @@ func TestTagFLACSkipsOversizedCover(t *testing.T) {
 	}
 	var warn bytes.Buffer
 	tags := map[string]interface{}{"title": "Big Cover"}
-	if err := tagFLAC(&warn, vendorName, tmp, dir, final, tags, tags, nil, false, true); err != nil {
+	if err := tagFLAC(&warn, vendorName, tmp, dir, final, tags, tags, nil, false, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(warn.String(), "could not embed cover") {
@@ -961,7 +961,7 @@ func TestTagOrderIsSorted(t *testing.T) {
 	t.Run("mp3", func(t *testing.T) {
 		tmp := tempFile(t, "*.mp3")
 		os.WriteFile(tmp, []byte("\xff\xfb\x90\x00audio"), 0644)
-		if err := writeID3v23(tmp, valued(frames), false, ""); err != nil {
+		if err := writeID3v23(tmp, valued(frames), false, nil, ""); err != nil {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(tmp)

@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +16,8 @@ import (
 	"sync"
 
 	"github.com/vbauerster/mpb/v8"
+
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 )
 
 // trackJob is one track of an album as collectTrackJobs leaves it: named,
@@ -134,7 +140,12 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	p := d.newProgress(ctx)
 	restore := d.withBars(p)
 	jobs := d.collectTrackJobs(p, rawItems, albumDir, digits, meta, trackFmt, isMP3)
-	failures := d.runTrackJobs(ctx, jobs, meta, genres, trackFmt, asked)
+	// Only with a track to put it in: an album already on disk asks for none.
+	var art []byte
+	if len(jobs) > 0 {
+		art = d.fetchEmbedArt(ctx, coverURL(nil, meta, false))
+	}
+	failures := d.runTrackJobs(ctx, jobs, meta, genres, art, trackFmt, asked)
 	if p != nil {
 		p.Wait()
 	}
@@ -221,9 +232,98 @@ func (d *Downloader) downloadCover(ctx context.Context, imgURL, dir string) {
 		return
 	}
 	if d.Opts.OGCover {
-		imgURL = strings.Replace(imgURL, "_600.", "_org.", 1)
+		imgURL = ogCoverURL(imgURL)
 	}
 	d.downloadExtra(ctx, imgURL, filepath.Join(dir, coverFile))
+}
+
+// ogCoverURL is the original-size image behind imgURL, the 600 px one the
+// metadata names.
+func ogCoverURL(imgURL string) string {
+	return strings.Replace(imgURL, "_600.", "_org.", 1)
+}
+
+// embedsSmallCover reports whether tracks embed the 600 px image at imgURL
+// instead of cover.jpg: when cover.jpg is the original. An original can be
+// several megabytes, and embedded it is paid for once per track; the picture
+// in a file is for players that cannot read the one in the folder.
+func (d *Downloader) embedsSmallCover(imgURL string) bool {
+	return d.Opts.EmbedArt && d.Opts.OGCover && !d.Opts.NoCover && ogCoverURL(imgURL) != imgURL
+}
+
+// coverURL is the cover the metadata names for a track: its album's, which a
+// loose track carries itself.
+func coverURL(track, album map[string]interface{}, isTrack bool) string {
+	if isTrack {
+		return nestedStr(track, "album", "image", "large")
+	}
+	return nestedStr(album, "image", "large")
+}
+
+// artCache holds the last image fetched to embed, so the tracks of one album
+// that follow each other in a playlist share a request. Only the last: a
+// playlist can be any length.
+type artCache struct {
+	mu   sync.Mutex
+	url  string
+	data []byte
+}
+
+// fetchEmbedArt returns the image the tracks embed when that is not
+// cover.jpg (see embedsSmallCover), nil otherwise. It is held in memory and
+// never reaches the disk. A failure is reported and leaves the tracks with
+// no picture: embedding the original in its place is what this avoids.
+func (d *Downloader) fetchEmbedArt(ctx context.Context, imgURL string) []byte {
+	if !d.embedsSmallCover(imgURL) {
+		return nil
+	}
+	d.art.mu.Lock()
+	defer d.art.mu.Unlock()
+	if d.art.url == imgURL {
+		return d.art.data
+	}
+	data, err := d.fetchImage(ctx, imgURL)
+	if ctx.Err() != nil {
+		return nil // stopping is not a failure to report, or to remember
+	}
+	if err != nil {
+		fmt.Fprintf(d.termOut(), "\033[33mWarning: could not fetch the cover to embed, tracks get none: %v\033[0m\n", err)
+	}
+	d.art.url, d.art.data = imgURL, data
+	return data
+}
+
+// fetchImage reads the image at rawURL into memory, up to what a FLAC
+// PICTURE block holds.
+func (d *Downloader) fetchImage(ctx context.Context, rawURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	api.SetBrowserHeaders(req)
+	resp, err := d.httpClient.Do(req)
+	if err != nil {
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err // without the URL, as everywhere
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxFLACPicture+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errors.New("the image is empty")
+	}
+	if len(data) > maxFLACPicture {
+		return nil, fmt.Errorf("it is over the %d bytes a FLAC block holds", maxFLACPicture)
+	}
+	return data, nil
 }
 
 // saveDescription writes the album's description, when it has one, as
@@ -389,7 +489,7 @@ func (d *Downloader) collectTrackJobs(p *mpb.Progress, rawItems []interface{}, a
 // written to its own slot by one goroutine — the resolver for a track that
 // gets no link, the worker it was handed to otherwise — and read once the
 // workers are done, which is after the resolver closed ready.
-func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map[string]interface{}, genres []string, trackFmt string, asked urlAnswers) []trackFailure {
+func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map[string]interface{}, genres []string, art []byte, trackFmt string, asked urlAnswers) []trackFailure {
 	outcome := make([]error, len(jobs))
 	ready := make(chan readyJob, d.Opts.Workers)
 	go d.resolveLinks(ctx, jobs, asked, ready, outcome)
@@ -398,7 +498,7 @@ func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map
 	for range d.Opts.Workers {
 		wg.Go(func() {
 			for j := range ready {
-				outcome[j.slot] = d.downloadJob(ctx, j, meta, genres, trackFmt)
+				outcome[j.slot] = d.downloadJob(ctx, j, meta, genres, art, trackFmt)
 			}
 		})
 	}
@@ -456,11 +556,11 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 
 // downloadJob is the pipeline's second stage, run by each worker. It returns
 // why the track was not downloaded, if it was not.
-func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[string]interface{}, genres []string, trackFmt string) error {
+func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[string]interface{}, genres []string, art []byte, trackFmt string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, genres, false, trackFmt, j.bar); err != nil {
+	if err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, genres, art, false, trackFmt, j.bar); err != nil {
 		d.failTrack(j.bar, j.trackID, err)
 		fmt.Fprintf(d.termOut(), "\033[31mTrack %s failed: %v. Skipping...\033[0m\n", j.trackID, err)
 		return err

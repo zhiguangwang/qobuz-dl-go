@@ -35,11 +35,11 @@ const (
 // w is where the missing-cover warning goes. It must be the downloader's
 // termOut(), never os.Stdout: this runs from the worker pool with progress
 // bars live, and under the TUI nothing may reach the terminal at all.
-func tagFLAC(w io.Writer, vendor, tmpFile, coverDir, finalFile string, track, album map[string]interface{}, genres []string, isTrack, embedArt bool) error {
+func tagFLAC(w io.Writer, vendor, tmpFile, coverDir, finalFile string, track, album map[string]interface{}, genres []string, isTrack, embedArt bool, art []byte) error {
 	var cover []byte
 	if embedArt {
 		var err error
-		cover, err = readCover(coverDir)
+		cover, err = embedSource(art, coverDir)
 		if err == nil && len(cover) > maxFLACPicture {
 			// The block length is 24 bits: a bigger cover would be written
 			// with a wrapped length and corrupt the file.
@@ -399,6 +399,15 @@ func flacPictureHeader(n int) []byte {
 	return buf
 }
 
+// embedSource is the image a track embeds: art when the caller brings one,
+// the cover on disk otherwise.
+func embedSource(art []byte, dir string) ([]byte, error) {
+	if art != nil {
+		return art, nil
+	}
+	return readCover(dir)
+}
+
 // readCover loads the cover image next to (or one level above) dir.
 func readCover(dir string) ([]byte, error) {
 	path := findCover(dir)
@@ -429,9 +438,9 @@ func findCover(dir string) string {
 // ---- MP3 ID3v2.3 tagging ----
 
 // tagMP3 writes ID3v2.3 tags to tmpFile, then renames to finalFile.
-func tagMP3(tmpFile, coverDir, finalFile string, track, album map[string]interface{}, isTrack, embedArt bool) error {
+func tagMP3(tmpFile, coverDir, finalFile string, track, album map[string]interface{}, isTrack, embedArt bool, art []byte) error {
 	tags := buildMP3Tags(track, album, isTrack)
-	if err := writeID3v23(tmpFile, tags, embedArt, coverDir); err != nil {
+	if err := writeID3v23(tmpFile, tags, embedArt, art, coverDir); err != nil {
 		return err
 	}
 	return os.Rename(tmpFile, finalFile)
@@ -485,7 +494,7 @@ func buildMP3Tags(track, album map[string]interface{}, isTrack bool) map[string]
 }
 
 // writeID3v23 prepends an ID3v2.3 tag block to the MP3 file.
-func writeID3v23(path string, tags map[string]string, embedArt bool, coverDir string) error {
+func writeID3v23(path string, tags map[string]string, embedArt bool, art []byte, coverDir string) error {
 	// Build frames
 	var frames []byte
 	for _, frameID := range slices.Sorted(maps.Keys(tags)) { // as in buildVorbisComment
@@ -501,7 +510,7 @@ func writeID3v23(path string, tags map[string]string, embedArt bool, coverDir st
 	// uncopied.
 	var img []byte
 	if embedArt {
-		if data, err := readCover(coverDir); err == nil {
+		if data, err := embedSource(art, coverDir); err == nil {
 			img = data
 			frames = append(frames, apicFrameHeader(len(img))...)
 		}
