@@ -87,6 +87,9 @@ Options:
   --tui              Full-screen download UI (dl/lucky/csv)
   --no-folder        meta: write album.json into -d itself, an existing folder, instead
                      of a folder named after the album (one album URL)
+  --flac-md5 <mode>  Fill in the MD5 signature of FLAC files, which Qobuz leaves empty, using
+                     the flac program: auto (default: when flac is on PATH), always (refuse
+                     to run without flac) or never. Overrides 'flac_md5' in config.ini
   --dry-run          Download nothing: print the folders, files and tags a run would write
   --debug <file>     Log every HTTP request and JSON response to <file> (secrets redacted)
   --folder-format    Folder naming format string

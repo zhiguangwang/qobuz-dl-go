@@ -69,6 +69,10 @@ type Options struct {
 	// Version is the program's version, written to the vendor string of every
 	// FLAC tagged. See vendorString.
 	Version string
+	// FLACPath is the flac program that computes the MD5 signature of every
+	// FLAC downloaded, from FindFLAC. Empty, the signature stays as Qobuz
+	// sent it: all zeros. See signFLAC.
+	FLACPath string
 }
 
 // ProgressBar is the per-track progress sink. *mpb.Bar satisfies it natively;

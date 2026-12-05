@@ -308,10 +308,10 @@ func (d *Downloader) downloadAndTag(
 		}
 
 		fileURL, _ := trackURLDict["url"].(string)
-		// MP3 frames carry no checksum to verify.
+		// MP3 frames carry no checksum to verify, and no signature either.
 		var check func(string) error
 		if !isMP3 {
-			check = verifyFLAC
+			check = d.flacCheck(ctx)
 		}
 		err = d.downloadWithProgress(ctx, fileURL, tmpFile, bar, check)
 		if err == nil {
@@ -328,8 +328,9 @@ func (d *Downloader) downloadAndTag(
 			return err
 		}
 
-		// A disk that cannot be written to fails every quality alike.
-		if errors.Is(err, errLocalWrite) {
+		// A disk that cannot be written to fails every quality alike, and so
+		// does a flac that does not run.
+		if errors.Is(err, errLocalWrite) || errors.Is(err, errMD5Tool) {
 			return err
 		}
 

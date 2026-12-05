@@ -19,6 +19,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl meta --no-folder -d . <URL> # only album.json, into -d itself (one album)
 ./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
 ./qobuz-dl --dry-run dl <URL>          # print what would be written, download nothing
+./qobuz-dl --flac-md5 always dl <URL>  # refuse to run unless flac can sign the files
 ./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
 ./qobuz-dl fun                         # interactive REPL
 ./qobuz-dl tui                         # the whole program in full screen
@@ -46,6 +47,7 @@ internal/downloader/
   track.go           one track: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
   transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
   flaccheck.go       verifyFLAC: frame CRCs, frame numbering and sample count of a download
+  flacmd5.go         signFLAC: STREAMINFO's MD5 signature, computed by the flac program
   metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
   genres.go          resolveGenres: the GENRE levels, named by genre/get and cached
   performers.go      parsePerformers: the credits string of a track, and its main artists
@@ -72,6 +74,8 @@ internal/ui/         bubbletea TUI
 
 - **Direct dependencies: `mpb`, `bubbletea`, `lipgloss`.** Nothing new without discussing it.
   Never audio libraries (dhowden/tag, mewkiz/flac, bogem/id3v2…): parsing is our own, in pure Go.
+  The one piece of outside audio code is the `flac` **program**, optional, run to decode
+  (see "STREAMINFO's MD5").
 - **CLI with stdlib `flag`**, no cobra or urfave/cli.
 - **Tests with stdlib only**, no testify or external mocks, offline (`httptest`), table-driven.
 - **Nothing writes to stdout or stderr while there are bars or a TUI** (see "Terminal output").
@@ -374,6 +378,40 @@ samples they add up to against STREAMINFO's total. One pass, one buffer, ~410 MB
   `TestParseFrameHeaderRejectsDamage`, `TestVerifyFLACMemoryIndependentOfFileSize`,
   `TestIntegration_DamagedAudioIsNotKept`. **The fakes serve real frames**
   (`appendFakeFrame`): audio a test invents has to pass the check too.
+
+### STREAMINFO's MD5 is filled in by the `flac` program
+
+Qobuz leaves the signature at zero, so `flac -t` cannot compare anything. It is the MD5
+of the **decoded samples**, which takes a decoder. Decided by the user, 2026-12-05: not a
+decoder of our own (400–600 lines to get wrong, and a wrong signature in a good file is
+worse than zeros) but the `flac` program, to decode only.
+
+- `signFLAC` (`flacmd5.go`) runs `flac -s -d -c --force-raw-format --endian=little
+  --sign=signed -` with the download on stdin, hashes stdout and writes the 16 bytes at
+  offset 26 **in place**, in the `.tmp`, before tagging. Nothing is re-encoded: `flac -f`
+  on the file would fill the signature too, but the frames would no longer be the ones
+  Qobuz served, and it replaces our vendor string (measured, flac 1.4.3).
+- **It runs in the download's `check`, after `verifyFLAC`** (`flacCheck`), so a track that
+  fails it never shows as done and never takes its name.
+- **`flac_md5` / `--flac-md5`: `auto`, `always`, `never`.** `auto` signs when `flac` is on
+  PATH and says once when it is not; `always` fails in `initDownloader`, before login.
+  `downloader.FindFLAC` resolves it into `Options.FLACPath`; empty means "do not sign",
+  which is also what every test's `Options` has. Not asked of `meta` or of `-q 5`.
+- **A file `flac` cannot decode is `errCorruptAudio`**: fetched once more, then the track
+  fails, in `auto` as in `always`. A signature already there (Qobuz may start sending one)
+  is compared, not replaced; a mismatch is `errCorruptAudio` too.
+- **`flac` not running is `errMD5Tool`**, not damage: `downloadAndTag` returns at once,
+  with no second fetch and no fallback, like `errLocalWrite`.
+- Cost, measured 2026-12-05 on a synthetic 4-minute 24-bit/96 kHz file (77 MB): 0.77 s
+  and 3 MB of RSS, one process per track. The audio goes through a pipe, never our RAM.
+- Tests: `TestSignFLAC` and `TestIntegration_FLACMD5` run **the test binary as `flac`**
+  (`TestMain`, `QOBUZ_DL_FAKE_FLAC`): the fakes' frames hold nothing to decode, and CI may
+  have no `flac`. `TestSignFLACWithTheRealFLAC` builds a decodable stream (verbatim
+  subframes), checks the signature against the samples and with `flac -t`, and **is
+  skipped without `flac`**: the arguments are only proven where it is installed.
+  `TestFindFLAC`, `TestFLACMD5SettledBeforeLogin`. The dry run's line is not covered.
+- **Not measured**: a real Qobuz download. The check against `flac` used files it encoded
+  itself and our verbatim stream, at 16 and 24 bit.
 
 ### GENRE: one comment per level, named by `genre/get`
 

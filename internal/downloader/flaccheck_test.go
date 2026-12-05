@@ -22,6 +22,22 @@ func appendFakeFrame(dst []byte, number uint64, size int, variable bool) []byte 
 // appendFilledFrame is appendFakeFrame with fill where the audio would be,
 // so that one track's frames can be told from another's.
 func appendFilledFrame(dst []byte, number uint64, size int, variable bool, fill byte) []byte {
+	pad := size - frameOverhead(number)
+	if pad < 2 {
+		panic("fake frame too small for its header")
+	}
+	return appendFrame(dst, number, variable, bytes.Repeat([]byte{fill}, pad))
+}
+
+// frameOverhead is what a frame numbered number takes besides its audio:
+// the header with its CRC-8, and the CRC-16.
+func frameOverhead(number uint64) int {
+	return 4 + len(appendFrameNumber(nil, number)) + 1 + 2
+}
+
+// appendFrame appends a frame holding audio as it is given: the header of
+// appendFakeFrame before it and the checksum of the whole after it.
+func appendFrame(dst []byte, number uint64, variable bool, audio []byte) []byte {
 	start := len(dst)
 	sync := byte(0xF8)
 	if variable {
@@ -34,11 +50,7 @@ func appendFilledFrame(dst []byte, number uint64, size int, variable bool, fill 
 		crc8 = crc8Table[crc8^b]
 	}
 	dst = append(dst, crc8)
-	if pad := size - (len(dst) - start) - 2; pad < 2 {
-		panic("fake frame too small for its header")
-	} else {
-		dst = append(dst, bytes.Repeat([]byte{fill}, pad)...)
-	}
+	dst = append(dst, audio...)
 	crc16 := uint16(0)
 	for _, b := range dst[start:] {
 		crc16 = crc16<<8 ^ crc16Table[byte(crc16>>8)^b]

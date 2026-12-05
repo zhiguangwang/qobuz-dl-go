@@ -84,8 +84,11 @@ type Config struct {
 	TrackFormat    string
 	SmartDiscog    bool
 	Workers        int // concurrent track downloads per album (0 = use downloader default)
-	FilePath       string
-	DBPath         string
+	// FLACMD5 says whether the MD5 signature of a FLAC is filled in with the
+	// flac program: auto, always or never. Empty when the file does not say.
+	FLACMD5  string
+	FilePath string
+	DBPath   string
 }
 
 // ConfigDir returns the OS config directory for qobuz-dl.
@@ -165,6 +168,7 @@ func Load() (*Config, error) {
 		TrackFormat:    get("track_format", DefaultTrack),
 		SmartDiscog:    getBool("smart_discography"),
 		Workers:        getInt("workers", 0),
+		FLACMD5:        strings.ToLower(get("flac_md5", "")),
 		FilePath:       cfgFile,
 		DBPath:         filepath.Join(dir, "qobuz_dl.db"),
 	}, nil
@@ -184,6 +188,7 @@ func setupPreferences(ctx context.Context, kv map[string]string) error {
 	kv["no_database"] = "false"
 	kv["smart_discography"] = "false"
 	kv["workers"] = "3"
+	kv["flac_md5"] = "auto"
 	kv["folder_format"] = DefaultFolder
 	kv["track_format"] = DefaultTrack
 
@@ -322,7 +327,7 @@ func writeINI(path string, kv map[string]string) error {
 		"download_dir", "default_quality",
 		"no_m3u", "albums_only", "no_fallback", "og_cover",
 		"embed_art", "no_cover", "no_database", "smart_discography",
-		"workers",
+		"workers", "flac_md5",
 		"app_id", "secrets", "private_key",
 		"folder_format", "track_format",
 	}

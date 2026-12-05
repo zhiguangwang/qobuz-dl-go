@@ -277,6 +277,66 @@ func TestInvalidQualityRejectedBeforeLogin(t *testing.T) {
 	}
 }
 
+// flac_md5 is settled before login, like the quality: "always" without a
+// flac program does not start a run, and an unknown value is not read as auto.
+// The runs that get past it stop at the empty config's missing credentials.
+func TestFLACMD5SettledBeforeLogin(t *testing.T) {
+	const url = "https://open.qobuz.com/album/abc"
+	const notice = "No flac program on PATH"
+	const pastIt = "no credentials found"
+	cases := []struct {
+		name    string
+		cfg     string
+		args    []string
+		want    []string
+		wantNot []string
+	}{
+		{"always, from the flag", "", []string{"--flac-md5", "always", "dl", url},
+			[]string{"flac_md5 is always", "was not found"}, []string{pastIt}},
+		{"always, from config.ini", "flac_md5 = always\n", []string{"dl", url},
+			[]string{"flac_md5 is always", "was not found"}, []string{pastIt}},
+		{"the flag wins", "flac_md5 = always\n", []string{"dl", url, "--flac-md5", "never"},
+			[]string{pastIt}, []string{notice}},
+		{"auto says so and goes on", "", []string{"dl", url},
+			[]string{notice, pastIt}, nil},
+		{"never says nothing", "flac_md5 = never\n", []string{"dl", url},
+			[]string{pastIt}, []string{notice}},
+		{"unknown value", "", []string{"--flac-md5", "yes", "dl", url},
+			[]string{`invalid flac_md5 "yes"`, "auto", "always", "never"}, []string{pastIt}},
+		{"MP3 needs no flac", "flac_md5 = always\n", []string{"-q", "5", "dl", url},
+			[]string{pastIt}, []string{notice}},
+		{"meta needs no flac", "flac_md5 = always\n", []string{"meta", url},
+			[]string{pastIt}, []string{notice}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			cfgDir := filepath.Join(tmp, ".config", "qobuz-dl")
+			os.MkdirAll(cfgDir, 0755)
+			os.WriteFile(filepath.Join(cfgDir, "config.ini"), []byte("[DEFAULT]\n"+c.cfg), 0644)
+
+			cmd := exec.Command(binaryPath, c.args...)
+			// A PATH with nothing on it: no flac, wherever the tests run.
+			cmd.Env = []string{"HOME=" + tmp, "XDG_CONFIG_HOME=" + filepath.Join(tmp, ".config"), "PATH=" + tmp}
+			out, err := cmd.CombinedOutput()
+			got := string(out)
+			if err == nil {
+				t.Errorf("exited 0, want failure; output: %q", got)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("output lacks %q: %q", w, got)
+				}
+			}
+			for _, w := range append(c.wantNot, "Logging in") {
+				if strings.Contains(got, w) {
+					t.Errorf("output holds %q: %q", w, got)
+				}
+			}
+		})
+	}
+}
+
 // Options used to be accepted only before the command: the stdlib flag package
 // stops at the first non-flag argument, so "dl <URL> -q 27" left -q in
 // fs.Args() and it was read as another URL. Silently.

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
@@ -62,6 +63,7 @@ type cliFlags struct {
 	DryRun       bool
 	MetaOnly     bool // set by the meta command, not by a flag
 	NoFolder     bool // meta only: album.json goes straight into -d
+	FLACMD5      string
 }
 
 func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
@@ -83,6 +85,7 @@ func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
 	fs.BoolVar(&f.DryRun, "dry-run", false, "")
 	fs.BoolVar(&f.DryRun, "dryrun", false, "")
 	fs.BoolVar(&f.NoFolder, "no-folder", false, "")
+	fs.StringVar(&f.FLACMD5, "flac-md5", "", "")
 	return f
 }
 
@@ -143,6 +146,22 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 			quality, slices.Sorted(maps.Keys(downloader.Qualities)))
 	}
 
+	// Also before the network: with "always", a run that cannot sign its
+	// files does not start. A run that fetches no FLAC needs no flac.
+	var flacPath string
+	if !f.MetaOnly && quality != 5 {
+		mode := strings.ToLower(f.FLACMD5)
+		if mode == "" {
+			mode = cfg.FLACMD5
+		}
+		if flacPath, err = downloader.FindFLAC(mode); err != nil {
+			return nil, err
+		}
+		if flacPath == "" && mode != downloader.FLACMD5Never {
+			fmt.Println("\033[33mNo flac program on PATH: the FLAC files will keep an empty MD5 signature.\033[0m")
+		}
+	}
+
 	client := api.New(cfg.AppID, cfg.Secrets)
 
 	if cfg.UserID == "" || cfg.UserAuthToken == "" {
@@ -178,6 +197,7 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		MetaOnly:        f.MetaOnly,
 		NoFolder:        f.NoFolder,
 		Version:         buildVersion(),
+		FLACPath:        flacPath,
 	}
 	return downloader.New(client, opts)
 }

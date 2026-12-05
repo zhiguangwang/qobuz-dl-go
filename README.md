@@ -610,6 +610,29 @@ download_dir = .
 in the config file makes that the default. `lyrics` without a path then scans
 the current folder too.
 
+### MD5 signature of FLAC files
+
+A FLAC file has room for an MD5 signature of its audio, which lets
+`flac -t` and other tools tell whether the file has been damaged since. Qobuz
+leaves it empty. If the [`flac`](https://xiph.org/flac/) program is installed,
+qobuz-dl uses it to compute the signature of every FLAC it downloads and
+writes it into the file. The audio itself is not re-encoded or changed.
+
+```
+flac_md5 = auto
+```
+
+| Value | With `flac` installed | Without it |
+|---|---|---|
+| `auto` (default) | The signature is written | It stays empty, and the run says so once |
+| `always` | The signature is written | The run refuses to start |
+| `never` | It stays empty | It stays empty |
+
+`--flac-md5 <value>` sets it for one run. `flac` is found through your `PATH`:
+`apt install flac`, `brew install flac`, or the download on the FLAC site for
+Windows. A track `flac` cannot decode is downloaded once more and, if it
+still cannot, is not kept.
+
 ---
 
 ## All options
@@ -631,6 +654,7 @@ They can go before the command, after it or after its arguments (see
 | `--workers N` | How many tracks to download at once (default 3) |
 | `--tui` | Full-screen download view for `dl`/`lucky`/`csv` (see also the `tui` command) |
 | `--no-db` | Re-download even things you already have |
+| `--flac-md5 <auto\|always\|never>` | Fill in the MD5 signature of FLAC files using the `flac` program (see [MD5 signature of FLAC files](#md5-signature-of-flac-files)) |
 | `--dry-run` | Download nothing: print the folders, files and tags the run would write (`dl`/`lucky`/`csv`/`fun`) |
 | `--no-folder` | With `meta`: write `album.json` into the `-d` directory itself, not a folder named after the album (one album URL) |
 | `--debug <file>` | Log every HTTP request and the JSON Qobuz answers to `<file>`, with tokens and keys redacted (any command) |

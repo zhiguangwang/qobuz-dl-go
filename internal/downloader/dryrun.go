@@ -295,5 +295,12 @@ func (d *Downloader) finishDryRun() {
 	if d.db != nil && download > 0 {
 		d.dryf("          the downloaded track ids would be recorded in %s", d.db.path)
 	}
+	if download > 0 && d.Opts.Quality != 5 {
+		if d.Opts.FLACPath != "" {
+			d.dryf("          each FLAC would get its MD5 signature, computed with %s", d.Opts.FLACPath)
+		} else {
+			d.dryf("          the FLAC files would keep an empty MD5 signature (--flac-md5 never, or no flac on PATH)")
+		}
+	}
 	d.dryf("          nothing was downloaded or written")
 }
