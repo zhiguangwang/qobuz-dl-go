@@ -111,8 +111,15 @@ func (c *Client) doPost(ctx context.Context, endpoint, body string) (map[string]
 }
 
 func (c *Client) doRequest(ctx context.Context, method, endpoint string, params url.Values, body string) (map[string]interface{}, error) {
+	result, _, err := c.doRequestBody(ctx, method, endpoint, params, body)
+	return result, err
+}
+
+// doRequestBody is doRequest that also returns the body it decoded, byte for
+// byte as the server sent it.
+func (c *Client) doRequestBody(ctx context.Context, method, endpoint string, params url.Values, body string) (map[string]interface{}, []byte, error) {
 	if c.blocked.Load() && !isLogin(endpoint) {
-		return nil, &BlockedError{}
+		return nil, nil, &BlockedError{}
 	}
 	fullURL := baseURL + endpoint
 	var reqBody io.Reader
@@ -121,7 +128,7 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, params 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, reqBody)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	SetBrowserHeaders(req)
 	req.Header.Set("X-App-Id", c.AppID)
@@ -145,19 +152,19 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, params 
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("%s: %w", endpoint, err)
+		return nil, nil, fmt.Errorf("%s: %w", endpoint, err)
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Before the status alone is read as anything else: a blocked account
 	// is not bad credentials, and the advice for those would not help.
 	if resp.StatusCode >= 400 && userBlocked(respBody) {
 		c.blocked.Store(true)
-		return nil, &BlockedError{}
+		return nil, nil, &BlockedError{}
 	}
 	if isLogin(endpoint) && resp.StatusCode < 400 {
 		c.blocked.Store(false)
@@ -166,23 +173,23 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, params 
 	if endpoint == "user/login" {
 		switch resp.StatusCode {
 		case 401:
-			return nil, &AuthenticationError{"Invalid credentials. " + resetMsg}
+			return nil, nil, &AuthenticationError{"Invalid credentials. " + resetMsg}
 		case 400:
-			return nil, &InvalidAppIDError{"Invalid app id. " + resetMsg}
+			return nil, nil, &InvalidAppIDError{"Invalid app id. " + resetMsg}
 		}
 	} else if (endpoint == "track/getFileUrl" || endpoint == "favorite/getUserFavorites") && resp.StatusCode == 400 {
-		return nil, &InvalidAppSecretError{fmt.Sprintf("Invalid app secret: %s. %s", string(respBody), resetMsg)}
+		return nil, nil, &InvalidAppSecretError{fmt.Sprintf("Invalid app secret: %s. %s", string(respBody), resetMsg)}
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
+		return nil, nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var result map[string]interface{}
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("decode response: %w (body: %s)", err, string(respBody))
+		return nil, nil, fmt.Errorf("decode response: %w (body: %s)", err, string(respBody))
 	}
-	return result, nil
+	return result, respBody, nil
 }
 
 func md5hex(s string) string {
@@ -373,7 +380,14 @@ func (c *Client) testSecret(ctx context.Context, secret string) error {
 
 // GetAlbumMeta returns album metadata.
 func (c *Client) GetAlbumMeta(ctx context.Context, id string) (map[string]interface{}, error) {
-	return c.doGet(ctx, "album/get", url.Values{"album_id": {id}})
+	meta, _, err := c.GetAlbum(ctx, id)
+	return meta, err
+}
+
+// GetAlbum returns album metadata, and the body of the album/get response it
+// was decoded from, untouched.
+func (c *Client) GetAlbum(ctx context.Context, id string) (map[string]interface{}, []byte, error) {
+	return c.doRequestBody(ctx, "GET", "album/get", url.Values{"album_id": {id}}, "")
 }
 
 // GetGenre returns one genre: its name, in the language of the account, and

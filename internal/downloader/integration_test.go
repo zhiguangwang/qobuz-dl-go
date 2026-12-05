@@ -104,6 +104,7 @@ type fakeQobuz struct {
 	// description is the album's "description", in album/get and in the album
 	// of track/get. Empty by default, as for an album that has none.
 	description string
+	albumBody   []byte // the last album/get response, as sent
 }
 
 func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
@@ -204,7 +205,9 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 			items[len(items)-1].(map[string]interface{})["media_number"] = float64(tr.MediaNumber)
 		}
 	}
-	writeJSON(w, map[string]interface{}{
+	// Indented, so that it is not what encoding the decoded album gives back:
+	// album.json has to be these bytes.
+	body, _ := json.MarshalIndent(map[string]interface{}{
 		"id":                    "alb1",
 		"title":                 "Test Album",
 		"streamable":            true,
@@ -216,7 +219,12 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 		"tracks":                map[string]interface{}{"items": items},
 		"genre":                 fakeGenre(),
 		"genres_list":           fakeGenresList(),
-	})
+	}, "", "  ")
+	q.mu.Lock()
+	q.albumBody = body
+	q.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
 }
 
 // The fake album's genre, as Qobuz sends one: the album's own genre named,
@@ -546,6 +554,13 @@ func relFiles(t *testing.T, root string) []string {
 	return out
 }
 
+// trackFiles is relFiles without the album.json every album folder gets: for
+// the tests whose subject is which tracks reached the disk.
+func trackFiles(t *testing.T, root string) []string {
+	t.Helper()
+	return slices.DeleteFunc(relFiles(t, root), func(f string) bool { return path.Base(f) == albumFile })
+}
+
 func threeTracks() []fakeTrack {
 	return []fakeTrack{
 		{ID: 101, Title: "First Song", Number: 1, MediaNumber: 1, Performer: "Test Artist"},
@@ -568,6 +583,7 @@ func TestIntegration_DownloadAlbum(t *testing.T) {
 		"Test Artist - Test Album/1. First Song.flac",
 		"Test Artist - Test Album/2. Second Song.flac",
 		"Test Artist - Test Album/3. Third Song.flac",
+		"Test Artist - Test Album/album.json",
 		"Test Artist - Test Album/cover.jpg",
 	}
 	got := relFiles(t, dir)
@@ -649,6 +665,83 @@ func TestIntegration_AlbumDescription(t *testing.T) {
 	}
 }
 
+// TestIntegration_AlbumJSON: an album download leaves the album/get response
+// as album.json in the album folder, byte for byte, replacing an earlier one.
+// With MetaOnly it is all the run writes, and all it asks for besides the
+// link that names the folder; a track or a playlist is refused.
+func TestIntegration_AlbumJSON(t *testing.T) {
+	const albumURL = "https://open.qobuz.com/album/alb1"
+	file := "Test Artist - Test Album/" + albumFile
+	cases := []struct {
+		name      string
+		metaOnly  bool
+		existing  string
+		url       string
+		wantErr   string
+		wantFiles []string
+	}{
+		{"download", false, "", albumURL, "", []string{
+			"Test Artist - Test Album/1. First Song.flac",
+			"Test Artist - Test Album/2. Second Song.flac",
+			"Test Artist - Test Album/3. Third Song.flac",
+			file,
+			"Test Artist - Test Album/cover.jpg",
+			"Test Artist - Test Album/description.txt",
+		}},
+		{"download replaces an earlier one", false, `{"old":true}`, albumURL, "", nil},
+		{"meta only", true, "", albumURL, "", []string{file}},
+		{"meta only replaces an earlier one", true, `{"old":true}`, albumURL, "", []string{file}},
+		{"meta only, track", true, "", "https://open.qobuz.com/track/102", "track has no album.json", []string{}},
+		{"meta only, playlist", true, "", "https://open.qobuz.com/playlist/7", "playlist has no album.json", []string{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, threeTracks())
+			q.description = "<p>Café</p>"
+			d, dir := newTestDownloader(t, q, func(o *Options) { o.MetaOnly = c.metaOnly })
+			path := filepath.Join(dir, filepath.FromSlash(file))
+			if c.existing != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(c.existing), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			captureStdout(t, func() { err = d.HandleURL(context.Background(), c.url) })
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("err = %v, want one saying %q", err, c.wantErr)
+				}
+				if n := len(q.seenURLs); n != 0 {
+					t.Errorf("%d requests were made: %v", n, q.seenURLs)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("run: %v", err)
+				}
+				got, err := os.ReadFile(path)
+				if err != nil || len(q.albumBody) == 0 || !bytes.Equal(got, q.albumBody) {
+					t.Errorf("%s (err %v):\n%s\nwant the response:\n%s", albumFile, err, got, q.albumBody)
+				}
+			}
+			if files := relFiles(t, dir); c.wantFiles != nil && !slices.Equal(files, c.wantFiles) {
+				t.Errorf("files = %v, want %v", files, c.wantFiles)
+			}
+			if !c.metaOnly {
+				return
+			}
+			if n := q.fileHits.Load(); n != 0 {
+				t.Errorf("%d audio files were downloaded", n)
+			}
+			if n := q.count("/img/cover.jpg") + len(q.genreReqs); n != 0 {
+				t.Errorf("%d cover and genre requests, want none", n)
+			}
+		})
+	}
+}
+
 // TestIntegration_EveryRequestNamesTheSameClient: the API calls, the audio
 // and the cover all carry the same User-Agent and Sec-Ch-Ua headers. The audio and
 // the extras used to go out as "Go-http-client/1.1" next to an API that
@@ -715,7 +808,7 @@ func TestIntegration_BlockedAccountStopsTheAlbum(t *testing.T) {
 	}
 	// The track that had its link before the block is kept.
 	want := []string{"Test Artist - Test Album/1. First Song.flac"}
-	if got := relFiles(t, dir); !slices.Equal(got, want) {
+	if got := trackFiles(t, dir); !slices.Equal(got, want) {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 
@@ -805,7 +898,7 @@ func TestIntegration_SkipsUnavailableTracks(t *testing.T) {
 	wantFailedTracks(t, d.downloadAlbum(context.Background(), "alb1", dir), 2)
 
 	want := []string{"Test Artist - Test Album/1. First Song.flac"}
-	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 }
@@ -851,7 +944,7 @@ func TestIntegration_FallbackOnDegradedResponse(t *testing.T) {
 			})
 			d.retryDelay = time.Millisecond
 			wantFailedTracks(t, d.downloadAlbum(context.Background(), "alb1", dir), len(all)-len(c.want))
-			if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(c.want, "\n") {
 				t.Errorf("files = %v, want %v", got, c.want)
 			}
 
@@ -907,7 +1000,7 @@ func TestIntegration_MultiDiscTrackWithoutMediaNumber(t *testing.T) {
 		"Test Artist - Test Album/Disc 1/2. Stray.flac",
 		"Test Artist - Test Album/Disc 2/1. Closer.flac",
 	}
-	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 }
@@ -927,7 +1020,7 @@ func TestIntegration_MultiDisc(t *testing.T) {
 		"Test Artist - Test Album/Disc 1/1. Opener.flac",
 		"Test Artist - Test Album/Disc 2/1. Closer.flac",
 	}
-	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 }
@@ -952,7 +1045,7 @@ func TestIntegration_MultiDiscPadsFromTenDiscs(t *testing.T) {
 		"Test Artist - Test Album/Disc 02/1. Middle.flac",
 		"Test Artist - Test Album/Disc 10/1. Closer.flac",
 	}
-	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 }
@@ -981,7 +1074,7 @@ func TestIntegration_TrackNumberWidthFollowsTheDisc(t *testing.T) {
 		"Test Artist - Test Album/Disc 2/12. Twelfth.flac",
 		"Test Artist - Test Album/Disc 3/1. Encore.flac",
 	}
-	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 }
@@ -1142,7 +1235,7 @@ func TestIntegration_HandleURL(t *testing.T) {
 		t.Fatalf("HandleURL: %v", err)
 	}
 	want := []string{"Test Artist - Test Album/1. First Song.flac"}
-	if got := relFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := trackFiles(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("files = %v, want %v", got, want)
 	}
 }
@@ -1201,8 +1294,8 @@ func TestIntegration_DownloadURLsReturnsFailures(t *testing.T) {
 			t.Errorf("%q printed %d times, want once:\n%s", want, n, out)
 		}
 	}
-	if len(relFiles(t, dir)) != 1 {
-		t.Errorf("the run stopped at the failures: %v", relFiles(t, dir))
+	if len(trackFiles(t, dir)) != 1 {
+		t.Errorf("the run stopped at the failures: %v", trackFiles(t, dir))
 	}
 }
 

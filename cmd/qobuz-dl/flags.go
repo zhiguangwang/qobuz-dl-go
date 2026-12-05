@@ -60,6 +60,7 @@ type cliFlags struct {
 	SmartDiscog  bool
 	TUI          bool
 	DryRun       bool
+	MetaOnly     bool // set by the meta command, not by a flag
 }
 
 func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
@@ -169,6 +170,7 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		DBPath:          cfg.DBPath,
 		Workers:         workers,
 		DryRun:          f.DryRun,
+		MetaOnly:        f.MetaOnly,
 		Version:         buildVersion(),
 	}
 	return downloader.New(client, opts)

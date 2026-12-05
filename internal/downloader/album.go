@@ -49,7 +49,7 @@ func (e *incompleteError) Error() string {
 }
 
 func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string) error {
-	meta, err := d.Client.GetAlbumMeta(ctx, albumID)
+	meta, body, err := d.Client.GetAlbum(ctx, albumID)
 	if err != nil {
 		return fmt.Errorf("album metadata %s: %w", albumID, err)
 	}
@@ -63,7 +63,7 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	// Asked for, not delivered: an album can open with a track that only
 	// exists as MP3 and go on in FLAC, and those tracks hold the genres.
 	var genres []string
-	if d.Opts.Quality != 5 {
+	if d.Opts.Quality != 5 && !d.Opts.MetaOnly {
 		genres = d.resolveGenres(ctx, meta)
 	}
 	title := getTitle(meta)
@@ -101,6 +101,9 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 		return fmt.Errorf("create album directory %q: %w", albumDir, err)
 	}
 
+	if err := d.saveAlbumJSON(body, albumDir); d.Opts.MetaOnly {
+		return err
+	}
 	d.downloadAlbumExtras(ctx, meta, albumDir)
 
 	// Tracks
@@ -227,7 +230,7 @@ func (d *Downloader) saveDescription(album map[string]interface{}, dir string) {
 	}
 	dest := filepath.Join(dir, descFile)
 	if d.Opts.DryRun {
-		d.planWrite(dest)
+		d.planWrite(dest, false)
 		return
 	}
 	if onDisk(dest) {
@@ -242,6 +245,35 @@ func (d *Downloader) saveDescription(album map[string]interface{}, dir string) {
 		os.Remove(tmp)
 		fmt.Fprintf(d.termOut(), "\033[31mError writing %s: %v\033[0m\n", descFile, err)
 	}
+}
+
+// saveAlbumJSON writes the body of the album/get response as album.json in
+// dir, byte for byte as Qobuz sent it, so the album can be worked on later
+// (tagged again, say) without asking for it. Unlike the cover it replaces a
+// file already there: it is what Qobuz said on this run, and nothing the
+// user edits. It only takes its name once whole, so a failed write leaves the
+// earlier one. A failure is printed, and returned for the run that asked for
+// nothing else; in a download the tracks go on.
+func (d *Downloader) saveAlbumJSON(body []byte, dir string) error {
+	dest := filepath.Join(dir, albumFile)
+	if d.Opts.DryRun {
+		d.planWrite(dest, true)
+		return nil
+	}
+	tmp := dest + ".tmp"
+	err := os.WriteFile(tmp, body, 0644)
+	if err == nil {
+		err = os.Rename(tmp, dest)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		fmt.Fprintf(d.termOut(), "\033[31mError writing %s: %v\033[0m\n", albumFile, err)
+		return fmt.Errorf("write %s: %w", albumFile, err)
+	}
+	if d.Opts.MetaOnly {
+		fmt.Fprintf(d.termOut(), "\033[32m✓  %s\033[0m\n\n", dest)
+	}
+	return nil
 }
 
 // discDigits is how many digits the "Disc N" folders of the album number

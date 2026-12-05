@@ -61,6 +61,7 @@ func TestIntegration_TUIDownloadsSameFiles(t *testing.T) {
 		"Test Artist - Test Album/1. First Song.flac",
 		"Test Artist - Test Album/2. Second Song.flac",
 		"Test Artist - Test Album/3. Third Song.flac",
+		"Test Artist - Test Album/album.json",
 		"Test Artist - Test Album/cover.jpg",
 	}
 	got := relFiles(t, dir)

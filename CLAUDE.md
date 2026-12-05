@@ -15,6 +15,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl oauth                       # login (recommended)
 ./qobuz-dl --reset                     # config with user_id + token pasted by hand
 ./qobuz-dl dl <URL>                    # download by URL
+./qobuz-dl meta <URL>                  # only album.json, into the album's folder
 ./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
 ./qobuz-dl --dry-run dl <URL>          # print what would be written, download nothing
 ./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
@@ -39,6 +40,7 @@ internal/downloader/
   downloader.go      Downloader, New, progress (termOut/newBar/newProgress), HandleURL
   collection.go      artist/playlist/label, smartDiscogFilter
   album.go           downloadAlbum → collectTrackJobs (no network) → runTrackJobs (pipeline)
+                     and what goes next to the tracks: cover, booklet, description.txt, album.json
   batch.go           downloadTrackBatch: playlist and CSV through the same pipeline
   track.go           one track: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
   transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
@@ -489,6 +491,34 @@ files that predate a change.
   went into the vendor string. `make build` and the release workflow never showed it:
   they inject `git describe`. A `v3` tag needs `/v3` here and in every import.
 - FLAC only: ID3 has no such field. Test: `TestIntegration_VendorNamesTheVersion`.
+
+### `album.json`: the `album/get` response, kept in the album folder
+
+Every album download writes the body of its `album/get` response as `album.json` in the
+album folder, for later use without the API (re-tagging). `qobuz-dl meta <URL...>` writes
+only that.
+
+- **Byte for byte**: `api.GetAlbum` returns the decoded map and the body it came from
+  (`doRequestBody`); `saveAlbumJSON` writes the body. Nothing is re-encoded: the fake
+  server answers indented JSON so that a re-encode would not match.
+- **It replaces a file already there**, unlike the cover and the description: it is what
+  Qobuz said on this run, not something the user edits. Through `.tmp` and a rename, so a
+  failed write leaves the earlier one. In a dry run it is always a `write` line.
+- **Only the album flow has one.** A loose track never calls `album/get`, so a single
+  track, a playlist and the csv write none.
+- **`meta` is `dl` with `Options.MetaOnly`**: `downloadAlbum` returns right after
+  `saveAlbumJSON`. The folder is the one a download would use, which costs the first
+  track's `track/getFileUrl` (bit depth and sampling rate are in the default folder
+  format); no cover, no description, no `genre/get`, no audio, nothing in the DB. With
+  another `-q` or `--folder-format` than the download had, it lands in another folder.
+  A track or playlist URL is refused in `HandleURL`, before any request.
+- A failed write is printed and the tracks still download; under `meta` it is the error.
+- **Not measured**: that a real `album/get` body holds nothing about the account. It is
+  written with mode 0644 on that assumption.
+- Tests: `TestIntegration_AlbumJSON`, the `album.json only` case of
+  `TestIntegration_DryRunPlanIsWhatARunWrites`. Tests about which tracks reached the
+  disk list them with `trackFiles`, which leaves `album.json` out. `runMeta` itself is
+  only covered for its missing-argument message.
 
 ### `description.txt`: the album's description, next to the cover
 

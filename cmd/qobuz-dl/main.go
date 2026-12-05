@@ -57,6 +57,8 @@ Options may be written before the command, after it, or after its arguments.
 
 Commands:
   dl  <URL...>       Download by URL (album/track/artist/label/playlist)
+  meta <URL...>      Save only album.json, the album's metadata as Qobuz sends it,
+                     into each album's folder (album/artist/label)
   lucky <query>      Download first N search results
   csv <file.csv>     Batch download from a TuneMyMusic CSV export
   oauth [code|url]   Login via OAuth (recommended)
@@ -168,6 +170,8 @@ func main() {
 		runTUI(ctx, flags)
 	case "dl":
 		runDL(ctx, cmdArgs, flags)
+	case "meta":
+		runMeta(ctx, cmdArgs, flags)
 	case "lucky":
 		runLucky(ctx, cmdArgs, flags, *luckyType, *luckyN)
 	case "csv":
@@ -244,7 +248,7 @@ func purgeDB() {
 }
 
 // commands are the subcommand names main dispatches on.
-var commands = []string{"dl", "lucky", "csv", "oauth", "fun", "tui", "lyrics"}
+var commands = []string{"dl", "meta", "lucky", "csv", "oauth", "fun", "tui", "lyrics"}
 
 // enableDebugLog starts the HTTP debug log at path, replacing what was there.
 // It is written as the requests happen, so it is complete even when the
@@ -364,6 +368,15 @@ func runDownloads(ctx context.Context, dl *downloader.Downloader, f *cliFlags, u
 
 func runDL(ctx context.Context, args []string, f *cliFlags) {
 	requireArgs(args, "dl", "provide at least one URL")
+	runDownloads(ctx, mustDownloader(ctx, f), f, args)
+}
+
+// runMeta saves album.json for every album the URLs name, and nothing else.
+// The folder is the one a download would use, so the options that name it
+// (-d, -q, --folder-format) mean what they mean for dl.
+func runMeta(ctx context.Context, args []string, f *cliFlags) {
+	requireArgs(args, "meta", "provide at least one album, artist or label URL")
+	f.MetaOnly = true
 	runDownloads(ctx, mustDownloader(ctx, f), f, args)
 }
 

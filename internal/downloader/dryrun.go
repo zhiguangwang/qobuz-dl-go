@@ -126,12 +126,13 @@ func (d *Downloader) planExtra(rawURL, dest string) {
 }
 
 // planWrite is the dry run of a file the run writes itself, with nothing to
-// fetch: the album's description.
-func (d *Downloader) planWrite(dest string) {
+// fetch: the album's description, which a file on disk keeps, and album.json,
+// which replaces it.
+func (d *Downloader) planWrite(dest string, replace bool) {
 	if _, first := d.plan.claim(dest, ""); !first {
 		return
 	}
-	if onDisk(dest) {
+	if !replace && onDisk(dest) {
 		d.dryf("keep      %s (already on disk)", dest)
 		return
 	}

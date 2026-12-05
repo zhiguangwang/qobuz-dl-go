@@ -28,6 +28,7 @@ const (
 	coverFile   = "cover.jpg"
 	bookletFile = "booklet.pdf"
 	descFile    = "description.txt"
+	albumFile   = "album.json"
 )
 
 // Qualities maps a Qobuz format id to its human label. Exported so the CLI
@@ -58,6 +59,9 @@ type Options struct {
 	// DryRun looks everything up and prints what would be written, without
 	// downloading audio or extras and without touching the disk. See dryrun.go.
 	DryRun bool
+	// MetaOnly saves each album's album.json and nothing else: no audio, no
+	// cover, no description. See saveAlbumJSON.
+	MetaOnly bool
 	// Version is the program's version, written to the vendor string of every
 	// FLAC tagged. See vendorString.
 	Version string
@@ -233,6 +237,12 @@ func (d *Downloader) HandleURL(ctx context.Context, rawURL string) error {
 	urlType, itemID, err := parseQobuzURL(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL %q: %w", rawURL, err)
+	}
+
+	// album.json is the album/get response: only an album has one. A track
+	// or a playlist is not turned into its albums, it is refused.
+	if d.Opts.MetaOnly && (urlType == "track" || urlType == "playlist") {
+		return fmt.Errorf("%s has no %s: give an album, artist or label URL (%s)", urlType, albumFile, rawURL)
 	}
 
 	switch urlType {

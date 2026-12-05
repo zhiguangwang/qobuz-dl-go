@@ -153,11 +153,15 @@ folder per album:
 Radiohead - In Rainbows (2007) [24B-96kHz]/
   01. 15 Step.flac
   02. Bodysnatchers.flac
+  album.json
   cover.jpg
   description.txt
 ```
 
 `description.txt` is Qobuz's own text about the album, saved when it has one.
+`album.json` is everything Qobuz says about the album, exactly as it was
+received: kept so the album can be worked on later (re-tagged, say) without
+asking Qobuz again. A later run replaces it with the current answer.
 
 That's it. Everything below is optional.
 
@@ -265,6 +269,19 @@ Don't have a URL? Search from the terminal instead:
 # Read the metadata Qobuz sends for an album, without downloading it
 ./qobuz-dl --dry-run --debug http.log dl https://www.qobuz.com/album/...
 ```
+
+### Metadata only
+
+To get `album.json` for albums you downloaded before it existed, or to refresh
+it, without downloading anything else:
+
+```bash
+./qobuz-dl meta https://www.qobuz.com/us-en/album/.../abc123
+```
+
+It goes into the folder a download would use, so run it with the same `-d`,
+`-q` and `--folder-format` you downloaded with. It takes album, artist and
+label URLs; a track or a playlist has no `album.json` and is refused.
 
 ### Audio quality
 
@@ -618,6 +635,7 @@ They can go before the command, after it or after its arguments (see
 | Command | What it does |
 |---|---|
 | `dl <URL...>` | Download one or more URLs |
+| `meta <URL...>` | Save only `album.json` into each album's folder, downloading nothing else (album, artist or label URLs) |
 | `lucky <words>` | Search, then download the top result(s) |
 | `tui` | Full-screen interface: menu, search, queue, downloads, lyrics |
 | `fun` | Line-based interactive search-and-download mode |

@@ -131,6 +131,7 @@ func TestUnknownCommand_ExitsNonZero(t *testing.T) {
 func TestMissingArgs_ExitsNonZero(t *testing.T) {
 	cases := []struct{ cmd, wantStderr string }{
 		{"dl", "dl: provide at least one URL"},
+		{"meta", "meta: provide at least one album, artist or label URL"},
 		{"lucky", "lucky: provide a search query"},
 		{"csv", "csv: provide path to a TuneMyMusic CSV file"},
 	}

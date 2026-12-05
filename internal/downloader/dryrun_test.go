@@ -71,6 +71,9 @@ func TestIntegration_DryRunPlanIsWhatARunWrites(t *testing.T) {
 		{"mp3", threeTracks(), func(o *Options) { o.Quality = 5 }, func(d *Downloader) error {
 			return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/album/alb1"})
 		}},
+		{"album.json only", threeTracks(), func(o *Options) { o.MetaOnly = true }, func(d *Downloader) error {
+			return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/album/alb1"})
+		}},
 		{"single track", threeTracks(), nil, func(d *Downloader) error {
 			return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/track/102"})
 		}},
@@ -133,8 +136,14 @@ func TestIntegration_DryRunPlanIsWhatARunWrites(t *testing.T) {
 			// With everything there, a second dry run has nothing left to do.
 			d, _ = newTestDownloader(t, q, opts(true))
 			out = captureStdout(t, func() { err = c.run(d) })
-			if again := plannedFiles(t, out, root); err != nil || len(again) > 1 { // a playlist rewrites its M3U
+			again := plannedFiles(t, out, root)
+			if err != nil || len(again) > 1 { // a playlist rewrites its M3U, an album its album.json
 				t.Errorf("after a real run the dry run still plans %v (err %v)", again, err)
+			}
+			// album.json is the one file a run writes again.
+			isAlbumJSON := func(f string) bool { return strings.HasSuffix(f, "/"+albumFile) }
+			if slices.ContainsFunc(planned, isAlbumJSON) && !slices.ContainsFunc(again, isAlbumJSON) {
+				t.Errorf("the second dry run does not plan to replace %s: %v", albumFile, again)
 			}
 			if !strings.Contains(out, "0 to download") {
 				t.Errorf("summary does not say 0 to download:\n%s", out)
