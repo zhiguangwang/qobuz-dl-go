@@ -471,3 +471,120 @@ func (r *rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	newReq.URL = parsed
 	return r.wrapped.RoundTrip(newReq)
 }
+
+// blockedBody is what Qobuz answers once it has blocked an account, on any
+// endpoint, as a user reported it.
+const blockedBody = `{"status":"error","code":403,"message":"Account is blocked","error_code":"USER_BLOCKED"}`
+
+// TestUserBlocked: USER_BLOCKED is its own error whatever the endpoint, it is
+// never read as bad credentials, and after it nothing but a login is sent.
+func TestUserBlocked(t *testing.T) {
+	var blocked bool // read and written by the test and its server in turn
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		switch {
+		case blocked:
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(blockedBody))
+		case strings.HasSuffix(r.URL.Path, "/user/login"):
+			json.NewEncoder(w).Encode(map[string]interface{}{"user": map[string]interface{}{
+				"id": "99",
+				"credential": map[string]interface{}{
+					"parameters": map[string]interface{}{"short_label": "Sublime"},
+				},
+			}})
+		case r.URL.Query().Get("album_id") == "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"status":"error","code":403,"message":"Not allowed"}`))
+		default:
+			json.NewEncoder(w).Encode(map[string]interface{}{"id": "abc"})
+		}
+	}))
+	defer srv.Close()
+	c := clientForServer(t, srv)
+	ctx := context.Background()
+	const album, login = "/api.json/0.2/album/get", "/api.json/0.2/user/login"
+
+	isBlocked := func(err error) bool {
+		var b *BlockedError
+		return errors.As(err, &b)
+	}
+
+	// Any other 403 is not a block, and does not stop what follows.
+	if _, err := c.GetAlbumMeta(ctx, "forbidden"); err == nil || isBlocked(err) || c.Blocked() {
+		t.Fatalf("a plain 403: err = %v, Blocked() = %v", err, c.Blocked())
+	}
+
+	blocked = true
+	if _, err := c.GetAlbumMeta(ctx, "abc"); !isBlocked(err) {
+		t.Fatalf("GetAlbumMeta on a blocked account: %v, want a BlockedError", err)
+	}
+	if !c.Blocked() {
+		t.Error("Blocked() = false after USER_BLOCKED")
+	}
+
+	// From here on nothing is asked: the answer is known.
+	before := hits[album]
+	if _, err := c.GetAlbumMeta(ctx, "abc"); !isBlocked(err) {
+		t.Errorf("second call: %v, want a BlockedError", err)
+	}
+	if hits[album] != before {
+		t.Errorf("album/get was requested again after USER_BLOCKED")
+	}
+
+	// A login is still sent, and says blocked: not "invalid credentials",
+	// whose advice is to log in again.
+	err := c.AuthWithToken(ctx, "99", "tok")
+	if !isBlocked(err) || hits[login] != 1 {
+		t.Errorf("login while blocked: %v after %d requests, want a BlockedError after 1", err, hits[login])
+	}
+	if err != nil && strings.Contains(err.Error(), "--reset") {
+		t.Errorf("a blocked account is told to reset its credentials: %v", err)
+	}
+
+	// A login that works is how a client that lives on learns it is over.
+	blocked = false
+	if err := c.AuthWithToken(ctx, "99", "tok"); err != nil {
+		t.Fatalf("login once unblocked: %v", err)
+	}
+	if _, err := c.GetAlbumMeta(ctx, "abc"); err != nil || c.Blocked() {
+		t.Errorf("after a good login: err = %v, Blocked() = %v", err, c.Blocked())
+	}
+}
+
+// TestUserBlocked_AfterLogin: a blocked account still logs in, and the first
+// refusal is the secret check's own request. That used to be read as "no
+// valid app secret", with the advice to reset credentials that are fine.
+func TestUserBlocked_AfterLogin(t *testing.T) {
+	links := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/user/login") {
+			json.NewEncoder(w).Encode(map[string]interface{}{"user": map[string]interface{}{
+				"id": "99",
+				"credential": map[string]interface{}{
+					"parameters": map[string]interface{}{"short_label": "Sublime"},
+				},
+			}})
+			return
+		}
+		links++
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(blockedBody))
+	}))
+	defer srv.Close()
+	c := clientForServer(t, srv)
+	c.Secrets = []string{"one", "two"}
+
+	if err := c.AuthWithToken(context.Background(), "99", "tok"); err != nil {
+		t.Fatalf("AuthWithToken: %v", err)
+	}
+	err := c.CfgSetup(context.Background())
+	var blocked *BlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("CfgSetup: %v, want a BlockedError", err)
+	}
+	if links != 1 {
+		t.Errorf("track/getFileUrl was requested %d times, want 1: the second secret is not at fault either", links)
+	}
+}

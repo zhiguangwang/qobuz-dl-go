@@ -51,6 +51,11 @@ func (d *Downloader) OAuthLogin(ctx context.Context, appID, privateKey string, c
 		if errors.As(err, &ineligible) {
 			return fmt.Errorf("%w\n\nThe login itself worked — downloading needs a paid Qobuz subscription", err)
 		}
+		// Nor is a blocked account: token auth would be refused the same way.
+		var blocked *api.BlockedError
+		if errors.As(err, &blocked) {
+			return err
+		}
 		return fmt.Errorf("OAuth login: %w\n\nIf this keeps failing, use token auth instead:\n  qobuz-dl --reset", err)
 	}
 

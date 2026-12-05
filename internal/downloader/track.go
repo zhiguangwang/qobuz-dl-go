@@ -12,6 +12,7 @@ import (
 
 	"github.com/vbauerster/mpb/v8"
 
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ui"
 )
 
@@ -366,6 +367,9 @@ func (d *Downloader) downloadAndTag(
 			return err
 		}
 		lower, q, ferr := d.fileURLBelow(ctx, idStr(trackMeta["id"]), ceiling)
+		if isBlocked(ferr) {
+			return ferr
+		}
 		if ferr != nil {
 			return fmt.Errorf("%w, and no lower quality is available", err)
 		}
@@ -448,6 +452,9 @@ func (d *Downloader) fileURL(ctx context.Context, trackID string) (map[string]in
 	if err == nil {
 		return info, nil
 	}
+	if isBlocked(err) {
+		return nil, err // no quality is served to a blocked account
+	}
 	err = fmt.Errorf("at %s: %w", Qualities[d.Opts.Quality], err)
 	if !d.Opts.QualityFallback {
 		return nil, err
@@ -467,12 +474,23 @@ func (d *Downloader) fileURLBelow(ctx context.Context, trackID string, ceiling i
 		if q >= ceiling {
 			continue
 		}
-		if info, qerr := d.fileURLAt(ctx, trackID, q); qerr == nil {
+		info, qerr := d.fileURLAt(ctx, trackID, q)
+		if isBlocked(qerr) {
+			return nil, 0, qerr
+		}
+		if qerr == nil {
 			fmt.Fprintf(d.termOut(), "\033[33mQuality fallback to %s for track %s\033[0m\n", Qualities[q], trackID)
 			return info, q, nil
 		}
 	}
 	return nil, 0, errors.New("no lower quality is available")
+}
+
+// isBlocked reports whether err is Qobuz refusing the account. Nothing after
+// it can succeed, so every loop that carries on past a failure stops there.
+func isBlocked(err error) bool {
+	var blocked *api.BlockedError
+	return errors.As(err, &blocked)
 }
 
 // fileURLAt asks for the track at exactly quality q and returns the answer

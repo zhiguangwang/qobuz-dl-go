@@ -141,6 +141,8 @@ func NewShell(ctx context.Context, be Backend) *Shell {
 		height: 24,
 	}
 	s.menu.height = len(menu)
+	// Said before the first key, not when the first download fails.
+	s.errMsg = be.Blocked()
 	return s
 }
 
@@ -489,6 +491,11 @@ func (s *Shell) viewHeader(w int) string {
 	session := sRed.Render("○") + " " + sDim.Render(T("not signed in"))
 	if s.be.LoggedIn() {
 		session = sGreen.Render("●") + " " + sDim.Render(T("signed in"))
+	}
+	// Over either: a blocked account may well be signed in, and the footer's
+	// line is gone at the next key.
+	if s.be.Blocked() != "" {
+		session = sRed.Render("✗ " + T("account blocked"))
 	}
 
 	queue := sDim.Render(T("queue "))

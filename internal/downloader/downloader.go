@@ -276,12 +276,19 @@ func (d *Downloader) downloadURLs(ctx context.Context, urls []string) error {
 	var errs []error
 	for _, u := range urls {
 		if isLocalFile(u) {
-			errs = append(errs, d.downloadFromFile(ctx, u))
+			err := d.downloadFromFile(ctx, u)
+			errs = append(errs, err)
+			if isBlocked(err) {
+				break
+			}
 			continue
 		}
 		if err := d.HandleURL(ctx, u); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintf(d.termOut(), "\033[31mError: %v\033[0m\n", err)
 			errs = append(errs, err)
+			if isBlocked(err) {
+				break // the URLs left would get the same answer
+			}
 		}
 	}
 	// No sweep for leftover .tmp files: downloadAndTag removes or renames its

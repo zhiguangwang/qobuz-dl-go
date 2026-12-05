@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/lyrics"
@@ -74,6 +75,8 @@ func (b *tuiBackend) session() (*downloader.Downloader, error) {
 	switch {
 	case b.dl != nil:
 		return b.dl, nil
+	case isBlockedErr(b.bootErr):
+		return nil, b.bootErr // logging in is not a way out of this one
 	case b.bootErr != nil:
 		return nil, fmt.Errorf(`%w — or choose "Log in (OAuth)" in the menu`, b.bootErr)
 	default:
@@ -85,6 +88,22 @@ func (b *tuiBackend) setSession(dl *downloader.Downloader) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.dl, b.bootErr = dl, nil
+}
+
+func isBlockedErr(err error) bool {
+	var blocked *api.BlockedError
+	return errors.As(err, &blocked)
+}
+
+// Blocked says so whether Qobuz refused the account at startup, which leaves
+// no downloader, or at some later call, which the client remembers.
+func (b *tuiBackend) Blocked() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if isBlockedErr(b.bootErr) || (b.dl != nil && b.dl.Client != nil && b.dl.Client.Blocked()) {
+		return (&api.BlockedError{}).Error()
+	}
+	return ""
 }
 
 func (b *tuiBackend) LoggedIn() bool {

@@ -134,6 +134,13 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// A blocked account is not an album missing some tracks: the cause goes
+	// back alone, and the caller stops.
+	for _, f := range failures {
+		if isBlocked(f.err) {
+			return f.err
+		}
+	}
 	if len(failures) > 0 {
 		return d.reportIncomplete(title, len(rawItems), failures)
 	}
@@ -340,6 +347,16 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 				err = fmt.Errorf("cannot create directory %q: %w", j.trackDir, derr)
 			}
 		}
+		if isBlocked(err) {
+			// The rest would get the same answer: one line says it, and
+			// every bar still has to be dropped or p.Wait never returns.
+			d.skipTrack(j, err)
+			outcome[i] = err
+			for _, rest := range jobs[i+1:] {
+				d.dropTrack(rest, err)
+			}
+			return
+		}
 		if err != nil {
 			d.skipTrack(j, err)
 			outcome[i] = err
@@ -374,6 +391,11 @@ func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[strin
 // only the message, as it did when the link was asked for before the bars.
 func (d *Downloader) skipTrack(j trackJob, err error) {
 	fmt.Fprintf(d.termOut(), "\033[31m%s (track %s): %v. Skipping...\033[0m\n", getTitle(j.track), j.trackID, err)
+	d.dropTrack(j, err)
+}
+
+// dropTrack is skipTrack without the line on the terminal.
+func (d *Downloader) dropTrack(j trackJob, err error) {
 	if d.tui != nil {
 		d.failTrack(j.bar, j.trackID, err)
 		return

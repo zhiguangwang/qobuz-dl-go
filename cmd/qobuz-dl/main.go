@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
@@ -159,7 +161,9 @@ func main() {
 
 	switch args[0] {
 	case "fun":
-		mustDownloader(ctx, flags).Interactive(ctx)
+		dl := mustDownloader(ctx, flags)
+		dl.Interactive(ctx)
+		exitIfBlocked(dl.Client)
 	case "tui":
 		runTUI(ctx, flags)
 	case "dl":
@@ -272,10 +276,36 @@ func requireArgs(args []string, cmd, hint string) {
 // mustDownloader builds the downloader shared by dl/lucky/csv/fun, or exits.
 func mustDownloader(ctx context.Context, f *cliFlags) *downloader.Downloader {
 	dl, err := initDownloader(ctx, f)
+	var blocked *api.BlockedError
+	if errors.As(err, &blocked) {
+		fatalBlocked()
+	}
 	if err != nil {
 		fatalf("%v", err)
 	}
 	return dl
+}
+
+// exitIfBlocked ends the program with the blocked-account notice if Qobuz
+// answered USER_BLOCKED at any point of the run. It is asked of the client
+// rather than read off an error: dl and lucky print their failures and
+// return, csv counts them, and a line among those was not going to be read.
+func exitIfBlocked(c *api.Client) {
+	if c.Blocked() {
+		fatalBlocked()
+	}
+}
+
+// fatalBlocked prints the blocked-account notice and exits 1. It is the last
+// thing on the terminal, and it gives no advice about credentials: they are
+// fine, and logging in again changes nothing.
+func fatalBlocked() {
+	fmt.Fprint(os.Stderr, "\n\033[1;31m✗  ACCOUNT BLOCKED\033[0m\n"+
+		"\033[31m   Qobuz answered USER_BLOCKED: it has blocked this account, and the run stopped there.\n"+
+		"   The web player and the apps are refused the same way.\n"+
+		"   Nothing in qobuz-dl can lift it. The credentials are fine: logging in again will not help.\n"+
+		"   Only Qobuz support can restore the account.\033[0m\n")
+	os.Exit(1)
 }
 
 // runDisplay runs fn, wrapped in the bubbletea TUI when --tui is set, and
@@ -326,6 +356,7 @@ func runUnderScreen(ctx context.Context, show func() error, quit func(), fn func
 // reported once the screen is down.
 func runDownloads(ctx context.Context, dl *downloader.Downloader, f *cliFlags, urls []string) {
 	err := runDisplay(ctx, dl, f, func(ctx context.Context) error { return dl.DownloadURLs(ctx, urls) })
+	exitIfBlocked(dl.Client)
 	if err != nil && f.TUI {
 		fmt.Fprintf(os.Stderr, "\033[31m%v\033[0m\n", err)
 	}
@@ -345,6 +376,7 @@ func runLucky(ctx context.Context, args []string, f *cliFlags, itemType string, 
 	dl := mustDownloader(ctx, f)
 	fmt.Printf("\033[33mSearching %ss for \"%s\" (top %d)...\033[0m\n", itemType, query, n)
 	urls, err := downloader.SearchURLs(ctx, dl.Client, itemType, query, n)
+	exitIfBlocked(dl.Client)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -360,6 +392,7 @@ func runCSV(ctx context.Context, args []string, f *cliFlags, failedCSV string) {
 		failed, err = dl.DownloadCSV(ctx, args[0], failedCSV)
 		return err
 	})
+	exitIfBlocked(dl.Client)
 	if err != nil {
 		fatalf("csv: %v", err)
 	}

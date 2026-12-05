@@ -19,9 +19,11 @@ type fakeBackend struct {
 	purged    bool
 	loggedIn  bool
 	loginErr  error
+	blocked   string
 }
 
-func (f *fakeBackend) LoggedIn() bool { return f.loggedIn }
+func (f *fakeBackend) LoggedIn() bool  { return f.loggedIn }
+func (f *fakeBackend) Blocked() string { return f.blocked }
 
 func (f *fakeBackend) Login(context.Context) (string, error) {
 	if f.loginErr != nil {
@@ -299,6 +301,34 @@ func TestShellLoginFailureSurfaces(t *testing.T) {
 
 	if !strings.Contains(s.errMsg, "no llegó el redirect") {
 		t.Errorf("errMsg = %q, want the login error", s.errMsg)
+	}
+}
+
+// TestShellOpensOnABlockedAccount: the block is on the first frame, before
+// any key, and the header still says so once the footer's line is gone.
+func TestShellOpensOnABlockedAccount(t *testing.T) {
+	const why = "Qobuz has blocked this account"
+	be := &fakeBackend{blocked: why, loggedIn: true}
+	s := NewShell(context.Background(), be)
+
+	first := s.View()
+	for _, want := range []string{why, "account blocked"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the first frame lacks %q:\n%s", want, first)
+		}
+	}
+	if strings.Contains(first, "signed in") {
+		t.Errorf("a blocked account is shown as a session state:\n%s", first)
+	}
+
+	press(t, s, tea.KeyMsg{Type: tea.KeyDown})
+	if after := s.View(); !strings.Contains(after, "account blocked") {
+		t.Errorf("the header dropped the block after a key:\n%s", after)
+	}
+
+	be.blocked = ""
+	if v := NewShell(context.Background(), be).View(); strings.Contains(v, "account blocked") || strings.Contains(v, "ERROR") {
+		t.Errorf("an account that is not blocked opens on an error:\n%s", v)
 	}
 }
 

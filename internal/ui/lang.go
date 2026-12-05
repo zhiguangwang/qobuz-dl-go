@@ -86,13 +86,14 @@ var es = map[string]string{
 	"%d in the queue":                                       "%d en la cola",
 
 	// header and footer
-	"not signed in": "sin sesión",
-	"signed in":     "conectado",
-	"queue ":        "cola ",
-	"move":          "moverse",
-	"choose":        "elegir",
-	"back":          "volver",
-	"quit":          "salir",
+	"not signed in":   "sin sesión",
+	"account blocked": "cuenta bloqueada",
+	"signed in":       "conectado",
+	"queue ":          "cola ",
+	"move":            "moverse",
+	"choose":          "elegir",
+	"back":            "volver",
+	"quit":            "salir",
 
 	// download screen badges and footer
 	"BATCH":            "LOTE",

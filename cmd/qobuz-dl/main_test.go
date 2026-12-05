@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
 )
 
@@ -416,6 +418,28 @@ func TestTUIBackendSessionDuringLogin(t *testing.T) {
 	<-done
 	if !b.LoggedIn() {
 		t.Error("the session was not published")
+	}
+}
+
+// A blocked account leaves no downloader at startup. The shell must hear of
+// it at once, and must not be sent to the login entry, which changes nothing.
+func TestTUIBackendReportsABlockedAccount(t *testing.T) {
+	b := &tuiBackend{bootErr: fmt.Errorf("wrapped: %w", &api.BlockedError{})}
+	if got := b.Blocked(); !strings.Contains(got, "USER_BLOCKED") {
+		t.Errorf("Blocked() = %q, want the block", got)
+	}
+	if _, err := b.session(); err == nil || strings.Contains(err.Error(), "Log in") {
+		t.Errorf("session() = %v, want the block without the advice to log in", err)
+	}
+
+	for name, b := range map[string]*tuiBackend{
+		"no session":    {},
+		"other failure": {bootErr: errors.New("no credentials found")},
+		"session":       {dl: &downloader.Downloader{}},
+	} {
+		if got := b.Blocked(); got != "" {
+			t.Errorf("%s: Blocked() = %q, want none", name, got)
+		}
 	}
 }
 

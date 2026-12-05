@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
@@ -55,6 +56,29 @@ type Client struct {
 	Label   string // subscription tier
 	Secret  string // validated app secret
 	http    *http.Client
+
+	// blocked is set by the first USER_BLOCKED answer. From then on every
+	// call but a login fails at once, without a request: a run that carries
+	// on past a failure must not keep asking a server that refused the account.
+	blocked atomic.Bool
+}
+
+// Blocked reports whether Qobuz has answered USER_BLOCKED to this client.
+func (c *Client) Blocked() bool { return c.blocked.Load() }
+
+// isLogin says whether endpoint is one a login goes through. Those are always
+// sent: a login that works is how a long-lived client (the tui command)
+// learns the block is over.
+func isLogin(endpoint string) bool {
+	return endpoint == "user/login" || endpoint == "oauth/callback"
+}
+
+// userBlocked reports whether body is Qobuz's USER_BLOCKED answer.
+func userBlocked(body []byte) bool {
+	var e struct {
+		ErrorCode string `json:"error_code"`
+	}
+	return json.Unmarshal(body, &e) == nil && e.ErrorCode == "USER_BLOCKED"
 }
 
 // New creates a Client without authenticating.
@@ -87,6 +111,9 @@ func (c *Client) doPost(ctx context.Context, endpoint, body string) (map[string]
 }
 
 func (c *Client) doRequest(ctx context.Context, method, endpoint string, params url.Values, body string) (map[string]interface{}, error) {
+	if c.blocked.Load() && !isLogin(endpoint) {
+		return nil, &BlockedError{}
+	}
 	fullURL := baseURL + endpoint
 	var reqBody io.Reader
 	if body != "" {
@@ -124,6 +151,16 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, params 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+
+	// Before the status alone is read as anything else: a blocked account
+	// is not bad credentials, and the advice for those would not help.
+	if resp.StatusCode >= 400 && userBlocked(respBody) {
+		c.blocked.Store(true)
+		return nil, &BlockedError{}
+	}
+	if isLogin(endpoint) && resp.StatusCode < 400 {
+		c.blocked.Store(false)
 	}
 
 	if endpoint == "user/login" {
@@ -314,17 +351,24 @@ func (c *Client) CfgSetup(ctx context.Context) error {
 		if secret == "" {
 			continue
 		}
-		if c.testSecret(ctx, secret) {
+		err := c.testSecret(ctx, secret)
+		if err == nil {
 			c.Secret = secret
 			return nil
+		}
+		// A blocked account can still log in: this is the first call that
+		// is refused. No secret is at fault, and --reset would not help.
+		var blocked *BlockedError
+		if errors.As(err, &blocked) {
+			return err
 		}
 	}
 	return &InvalidAppSecretError{"Can't find any valid app secret. " + resetMsg}
 }
 
-func (c *Client) testSecret(ctx context.Context, secret string) bool {
+func (c *Client) testSecret(ctx context.Context, secret string) error {
 	_, err := c.GetTrackURL(ctx, "5966783", 5, secret)
-	return err == nil
+	return err
 }
 
 // GetAlbumMeta returns album metadata.

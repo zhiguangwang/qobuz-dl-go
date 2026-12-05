@@ -112,6 +112,9 @@ func (d *Downloader) downloadAlbumCollection(ctx context.Context, pages []map[st
 	var errs []error
 	for _, id := range ids {
 		if err := d.downloadAlbum(ctx, id, dir); err != nil && !errors.Is(err, context.Canceled) {
+			if isBlocked(err) {
+				return err // the albums left would get the same answer
+			}
 			errs = append(errs, fmt.Errorf("album %s: %w", id, err))
 		}
 	}

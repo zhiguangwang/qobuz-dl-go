@@ -563,6 +563,36 @@ one.** Examples that already went wrong: a `--token` flag that did not exist was
 and a free account (`IneligibleError`) was told "use `--reset`", which fixes nothing because
 the credentials are correct. The token route propagates the error as-is, with no advice.
 
+**A blocked account stops the run, and says so last.** Qobuz answers 403 with
+`error_code: USER_BLOCKED` on every endpoint once it has blocked an account (reported by
+the user, 2026-12-05; the web player is refused the same way). It used to come back as
+`HTTP 403: {…}`, once per track, after a fallback through every lower quality.
+
+- `doRequest` returns `*api.BlockedError` for it, **before** the login's own reading of the
+  status: the credentials are fine, and "use `--reset`" would loop the user through them.
+  `oauthLogin` returns it without its token-auth advice for the same reason.
+- **A blocked account can still log in** (seen 2026-12-05): the first refusal was then the
+  secret check's own `track/getFileUrl`, and `CfgSetup`, which threw the error away, said
+  "Can't find any valid app secret. Reset your credentials". It returns the block now, and
+  does not try the next secret (`TestUserBlocked_AfterLogin`).
+- **The client latches**: after the first one, every call but a login (`isLogin`) fails at
+  once without a request. A login is still sent, and one that works clears the latch: that
+  is how the `tui` command, which lives on, learns the block is over.
+- The loops that carry on past a failure stop on `isBlocked`: `fileURL`/`fileURLBelow` (no
+  lower quality), `resolveLinks`, `downloadTrackBatch`, `downloadAlbumCollection`,
+  `downloadURLs`. `downloadAlbum` returns the error alone, not an `INCOMPLETE` block. The
+  latch is what stops the requests; the stops are what keep it to one line.
+- **The CLI asks the client, not the error**: `dl` prints failures and exits 0, `csv` counts
+  them. `exitIfBlocked` prints the `ACCOUNT BLOCKED` notice last and exits 1.
+- **The `tui` command opens on it**: `Backend.Blocked()` gives the one line, which is the
+  footer of the first frame, and the header says `✗ account blocked` for as long as it
+  holds — in place of the session state, since a blocked account can be signed in. It
+  used to show only when the first download failed, with the advice to log in
+  (`TestShellOpensOnABlockedAccount`, `TestTUIBackendReportsABlockedAccount`).
+- Tests: `TestUserBlocked`, `TestIntegration_BlockedAccountStopsTheAlbum`,
+  `TestIntegration_BlockedAccountStopsTheRun`. The notice itself, the batch and the
+  collection stops are not covered.
+
 ### `lyrics`
 
 - LRCLIB: `GET /api/get?track_name&artist_name&album_name&duration`. Prefers `syncedLyrics`

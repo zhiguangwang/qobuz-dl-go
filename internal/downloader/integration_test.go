@@ -98,6 +98,8 @@ type fakeQobuz struct {
 	genreReqs  []string     // the genre_id of every genre/get request
 	gone       map[int]int  // track ID → audio requests still to answer 410 Gone, as for an expired link
 	damaged    map[int]int  // track ID → audio responses still to send whole but with one byte wrong
+	blockAll   bool         // every API request answers 403 USER_BLOCKED
+	blockLink  map[int]bool // track IDs whose track/getFileUrl answers 403 USER_BLOCKED
 	clients    []string     // "path|User-Agent|Sec-Ch-Ua|-Mobile|-Platform" of every request, whatever it was for
 }
 
@@ -147,6 +149,11 @@ func newFakeQobuz(t testing.TB, tracks []fakeTrack) *fakeQobuz {
 		q.clients = append(q.clients, r.URL.Path+"|"+r.Header.Get("User-Agent")+"|"+r.Header.Get("Sec-Ch-Ua")+
 			"|"+r.Header.Get("Sec-Ch-Ua-Mobile")+"|"+r.Header.Get("Sec-Ch-Ua-Platform"))
 		q.mu.Unlock()
+		if q.blockAll && strings.HasPrefix(r.URL.Path, "/api.json/") {
+			q.record(r.URL.Path)
+			writeBlocked(w)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(q.srv.Close)
@@ -288,6 +295,10 @@ func (q *fakeQobuz) handleFileURL(w http.ResponseWriter, r *http.Request) {
 	q.mu.Lock()
 	q.fileReqs = append(q.fileReqs, fmt.Sprintf("%d@%d", n, fid))
 	q.mu.Unlock()
+	if q.blockLink[n] {
+		writeBlocked(w)
+		return
+	}
 	if q.onlyQuality != 0 && fid != q.onlyQuality {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, map[string]interface{}{"message": "not available at this quality"})
@@ -428,6 +439,14 @@ func servedAudio(track int, pad int64) []byte {
 	audio := bytes.Clone(head[len(head)-16:])
 	eachPadFrame(track, true, pad, func(frame []byte) { audio = append(audio, frame...) })
 	return audio
+}
+
+// writeBlocked answers as Qobuz does once it has blocked the account.
+func writeBlocked(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusForbidden)
+	writeJSON(w, map[string]interface{}{
+		"status": "error", "code": float64(403), "message": "Account is blocked", "error_code": "USER_BLOCKED",
+	})
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -604,6 +623,79 @@ func TestIntegration_EveryRequestNamesTheSameClient(t *testing.T) {
 		if !kinds[k] {
 			t.Errorf("no %s request reached the server: %v", k, q.clients)
 		}
+	}
+}
+
+// TestIntegration_BlockedAccountStopsTheAlbum: Qobuz blocks the account
+// between two tracks. The album stops there — no lower quality is asked for,
+// no later track — and what comes back is the block itself, not an album that
+// lacks some tracks.
+func TestIntegration_BlockedAccountStopsTheAlbum(t *testing.T) {
+	q := newFakeQobuz(t, threeTracks())
+	q.blockLink = map[int]bool{102: true}
+	d, dir := newTestDownloader(t, q, func(o *Options) { o.NoCover = true })
+
+	err := d.downloadAlbum(context.Background(), "alb1", dir)
+	var blocked *api.BlockedError
+	var inc *incompleteError
+	if !errors.As(err, &blocked) || errors.As(err, &inc) {
+		t.Fatalf("downloadAlbum: %v, want the BlockedError alone", err)
+	}
+	// Unwrapped: "at 24-bit…, and no lower quality is available" is not why.
+	if err.Error() != blocked.Error() {
+		t.Errorf("downloadAlbum: %q, want %q", err, blocked)
+	}
+	// 102 once, at the quality asked for; 103 never.
+	if want := []string{"101@7", "102@7"}; !slices.Equal(q.fileReqs, want) {
+		t.Errorf("getFileUrl requests = %v, want %v", q.fileReqs, want)
+	}
+	// The track that had its link before the block is kept.
+	want := []string{"Test Artist - Test Album/1. First Song.flac"}
+	if got := relFiles(t, dir); !slices.Equal(got, want) {
+		t.Errorf("files = %v, want %v", got, want)
+	}
+
+	// And the client asks for nothing more, here or anywhere else.
+	before := q.count("album/get")
+	if _, err := d.Client.GetAlbumMeta(context.Background(), "alb1"); !errors.As(err, &blocked) {
+		t.Errorf("a call after the block: %v, want a BlockedError", err)
+	}
+	if got := q.count("album/get"); got != before {
+		t.Errorf("album/get was requested %d more times after the block", got-before)
+	}
+}
+
+// TestIntegration_BlockedAccountStopsTheRun: every flow that carries on past
+// a failure stops at a blocked account instead of asking for the next item.
+func TestIntegration_BlockedAccountStopsTheRun(t *testing.T) {
+	q := newFakeQobuz(t, threeTracks())
+	q.blockAll = true
+	d, dir := newTestDownloader(t, q, nil)
+
+	err := d.DownloadURLs(context.Background(), []string{
+		"https://open.qobuz.com/album/alb1",
+		"https://open.qobuz.com/album/alb1",
+		"https://open.qobuz.com/track/101",
+	})
+	var blocked *api.BlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("DownloadURLs: %v, want a BlockedError", err)
+	}
+	if !d.Client.Blocked() {
+		t.Error("Client.Blocked() = false: the CLI's notice would not be printed")
+	}
+	// Said once, not once per URL left.
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("DownloadURLs went on past the block:\n%v", err)
+	}
+	q.mu.Lock()
+	seen := slices.Clone(q.seenURLs)
+	q.mu.Unlock()
+	if len(seen) != 1 {
+		t.Errorf("API requests = %v, want the first one only", seen)
+	}
+	if got := relFiles(t, dir); len(got) != 0 {
+		t.Errorf("files = %v, want none", got)
 	}
 }
 

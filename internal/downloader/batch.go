@@ -73,6 +73,9 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 			}
 			if err != nil {
 				results[i] = batchResult{lookupError, err}
+				if isBlocked(err) {
+					return // the entries left stay notReached
+				}
 				continue
 			}
 			if j, seen := first[id]; seen {
@@ -86,6 +89,9 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 				return // stopping is not a failure to report
 			}
 			switch {
+			case isBlocked(err):
+				results[i] = batchResult{failed, err}
+				return // the entries left stay notReached
 			case err != nil:
 				results[i] = batchResult{failed, err}
 				continue

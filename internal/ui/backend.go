@@ -23,6 +23,12 @@ type Backend interface {
 	// "no session" is visible before an action fails rather than after.
 	LoggedIn() bool
 
+	// Blocked returns why Qobuz refuses the account itself, in one line, or
+	// "" when it does not. The shell opens on it and the header keeps it:
+	// logging in does not fix it, so "not signed in" would send the user
+	// down the wrong path.
+	Blocked() string
+
 	// Login authenticates with Qobuz. The implementation may take over the
 	// terminal while it runs — the shell must not draw until it returns.
 	Login(ctx context.Context) (string, error)
