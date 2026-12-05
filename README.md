@@ -159,9 +159,10 @@ Radiohead - In Rainbows (2007) [24B-96kHz]/
 ```
 
 `description.txt` is Qobuz's own text about the album, saved when it has one.
-`album.json` is everything Qobuz says about the album, exactly as it was
-received: kept so the album can be worked on later (re-tagged, say) without
-asking Qobuz again. A later run replaces it with the current answer.
+`album.json` is everything Qobuz says about the album, as it was received and
+indented for reading: kept so the album can be worked on later (re-tagged,
+say) without asking Qobuz again. A later run replaces it with the current
+answer.
 
 That's it. Everything below is optional.
 

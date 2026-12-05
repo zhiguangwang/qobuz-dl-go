@@ -205,9 +205,7 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 			items[len(items)-1].(map[string]interface{})["media_number"] = float64(tr.MediaNumber)
 		}
 	}
-	// Indented, so that it is not what encoding the decoded album gives back:
-	// album.json has to be these bytes.
-	body, _ := json.MarshalIndent(map[string]interface{}{
+	body, _ := json.Marshal(map[string]interface{}{
 		"id":                    "alb1",
 		"title":                 "Test Album",
 		"streamable":            true,
@@ -219,7 +217,11 @@ func (q *fakeQobuz) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
 		"tracks":                map[string]interface{}{"items": items},
 		"genre":                 fakeGenre(),
 		"genres_list":           fakeGenresList(),
-	}, "", "  ")
+	})
+	// On one line, as Qobuz answers, and opening with a key out of order and
+	// an id too long for a float64: album.json is this body with its
+	// whitespace changed, which encoding the decoded album would not give back.
+	body = append([]byte(`{"zz_sent_first":12345678901234567890,`), body[1:]...)
 	q.mu.Lock()
 	q.albumBody = body
 	q.mu.Unlock()
@@ -666,7 +668,8 @@ func TestIntegration_AlbumDescription(t *testing.T) {
 }
 
 // TestIntegration_AlbumJSON: an album download leaves the album/get response
-// as album.json in the album folder, byte for byte, replacing an earlier one.
+// as album.json in the album folder, indented by two spaces and otherwise as
+// it was sent, replacing an earlier one.
 // With MetaOnly it is all the run writes, and all it asks for besides the
 // link that names the folder; a track or a playlist is refused.
 func TestIntegration_AlbumJSON(t *testing.T) {
@@ -722,8 +725,25 @@ func TestIntegration_AlbumJSON(t *testing.T) {
 					t.Fatalf("run: %v", err)
 				}
 				got, err := os.ReadFile(path)
-				if err != nil || len(q.albumBody) == 0 || !bytes.Equal(got, q.albumBody) {
-					t.Errorf("%s (err %v):\n%s\nwant the response:\n%s", albumFile, err, got, q.albumBody)
+				if err != nil {
+					t.Fatalf("read %s: %v", albumFile, err)
+				}
+				// Nothing but whitespace differs from what was sent...
+				var compact bytes.Buffer
+				if err := json.Compact(&compact, got); err != nil || len(q.albumBody) == 0 || !bytes.Equal(compact.Bytes(), q.albumBody) {
+					t.Errorf("%s (err %v) without its whitespace:\n%s\nwant the response:\n%s", albumFile, err, compact.Bytes(), q.albumBody)
+				}
+				// ...and the whitespace is two spaces a level, one newline at the end.
+				for _, want := range []string{
+					"{\n  \"zz_sent_first\": 12345678901234567890,\n  \"",
+					"\n  \"artist\": {\n    \"name\": \"Test Artist\"\n  },\n",
+				} {
+					if !bytes.Contains(got, []byte(want)) {
+						t.Errorf("%s lacks %q:\n%s", albumFile, want, got)
+					}
+				}
+				if !bytes.HasSuffix(got, []byte("\n}\n")) || bytes.HasSuffix(got, []byte("\n\n")) {
+					t.Errorf("%s ends in %q, want one newline after the brace", albumFile, got[max(0, len(got)-4):])
 				}
 			}
 			if files := relFiles(t, dir); c.wantFiles != nil && !slices.Equal(files, c.wantFiles) {

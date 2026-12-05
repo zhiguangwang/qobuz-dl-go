@@ -1,7 +1,9 @@
 package downloader
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -248,12 +250,12 @@ func (d *Downloader) saveDescription(album map[string]interface{}, dir string) {
 }
 
 // saveAlbumJSON writes the body of the album/get response as album.json in
-// dir, byte for byte as Qobuz sent it, so the album can be worked on later
-// (tagged again, say) without asking for it. Unlike the cover it replaces a
-// file already there: it is what Qobuz said on this run, and nothing the
-// user edits. It only takes its name once whole, so a failed write leaves the
-// earlier one. A failure is printed, and returned for the run that asked for
-// nothing else; in a download the tracks go on.
+// dir, so the album can be worked on later (tagged again, say) without asking
+// for it. Unlike the cover it replaces a file already there: it is what Qobuz
+// said on this run, and nothing the user edits. It only takes its name once
+// whole, so a failed write leaves the earlier one. A failure is printed, and
+// returned for the run that asked for nothing else; in a download the tracks
+// go on.
 func (d *Downloader) saveAlbumJSON(body []byte, dir string) error {
 	dest := filepath.Join(dir, albumFile)
 	if d.Opts.DryRun {
@@ -261,7 +263,7 @@ func (d *Downloader) saveAlbumJSON(body []byte, dir string) error {
 		return nil
 	}
 	tmp := dest + ".tmp"
-	err := os.WriteFile(tmp, body, 0644)
+	err := os.WriteFile(tmp, indentJSON(body), 0644)
 	if err == nil {
 		err = os.Rename(tmp, dest)
 	}
@@ -274,6 +276,20 @@ func (d *Downloader) saveAlbumJSON(body []byte, dir string) error {
 		fmt.Fprintf(d.termOut(), "\033[32m✓  %s\033[0m\n\n", dest)
 	}
 	return nil
+}
+
+// indentJSON is body laid out for reading, two spaces a level, ending in a
+// newline. Only the whitespace between the tokens changes: the body is not
+// decoded, so the keys keep Qobuz's order and every number and string its
+// spelling, which encoding the decoded map would not (keys sorted, a long id
+// as 1.2e+19). A body that is not JSON is returned as it is.
+func indentJSON(body []byte) []byte {
+	var out bytes.Buffer
+	if err := json.Indent(&out, bytes.TrimSpace(body), "", "  "); err != nil {
+		return body
+	}
+	out.WriteByte('\n')
+	return out.Bytes()
 }
 
 // discDigits is how many digits the "Disc N" folders of the album number

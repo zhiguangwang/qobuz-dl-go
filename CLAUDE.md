@@ -498,9 +498,13 @@ Every album download writes the body of its `album/get` response as `album.json`
 album folder, for later use without the API (re-tagging). `qobuz-dl meta <URL...>` writes
 only that.
 
-- **Byte for byte**: `api.GetAlbum` returns the decoded map and the body it came from
-  (`doRequestBody`); `saveAlbumJSON` writes the body. Nothing is re-encoded: the fake
-  server answers indented JSON so that a re-encode would not match.
+- **The body, indented by two spaces** (asked for by the user, 2026-12-05; it was byte
+  for byte before): `api.GetAlbum` returns the decoded map and the body it came from
+  (`doRequestBody`); `saveAlbumJSON` writes the body through `indentJSON`, which is
+  `json.Indent` and a final newline. **Only whitespace changes; nothing is decoded and
+  encoded again**: that would sort the keys and write a long id as `1.2e+19`. The fake
+  server answers on one line, with a key out of order and an id too long for a
+  `float64`, so that a re-encode would not match.
 - **It replaces a file already there**, unlike the cover and the description: it is what
   Qobuz said on this run, not something the user edits. Through `.tmp` and a rename, so a
   failed write leaves the earlier one. In a dry run it is always a `write` line.
