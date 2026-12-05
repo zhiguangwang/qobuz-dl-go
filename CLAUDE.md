@@ -16,6 +16,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl --reset                     # config with user_id + token pasted by hand
 ./qobuz-dl dl <URL>                    # download by URL
 ./qobuz-dl meta <URL>                  # only album.json, into the album's folder
+./qobuz-dl meta --no-folder -d . <URL> # only album.json, into -d itself (one album)
 ./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
 ./qobuz-dl --dry-run dl <URL>          # print what would be written, download nothing
 ./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
@@ -516,13 +517,26 @@ only that.
   format); no cover, no description, no `genre/get`, no audio, nothing in the DB. With
   another `-q` or `--folder-format` than the download had, it lands in another folder.
   A track or playlist URL is refused in `HandleURL`, before any request.
+- **`meta --no-folder` writes into `-d` itself** (asked for by the user, 2026-12-05): the
+  album is already in a folder, under a name `meta` would not arrive at (renamed, another
+  `-q` or `--folder-format`), and a second folder appeared beside it. `Options.NoFolder`
+  makes `downloadAlbum` return right after `album/get`: no `track/getFileUrl`, no
+  `makeDir`, and no `shouldSkipAlbum` — the folder is the user's, and an album a download
+  would skip still has its metadata.
+  - **One album**: an artist or label URL is refused in `HandleURL`, a second URL in
+    `runMeta`, before the config is loaded. Each would write over the last.
+  - **`-d` must exist**: `initDownloader` resolves it with `create=false`.
+  - Another command with `--no-folder` is refused in `main`. Without `-d` the file lands
+    in the download directory's root; nothing guards that.
 - A failed write is printed and the tracks still download; under `meta` it is the error.
 - **Not measured**: that a real `album/get` body holds nothing about the account. It is
   written with mode 0644 on that assumption.
 - Tests: `TestIntegration_AlbumJSON`, the `album.json only` case of
   `TestIntegration_DryRunPlanIsWhatARunWrites`. Tests about which tracks reached the
   disk list them with `trackFiles`, which leaves `album.json` out. `runMeta` itself is
-  only covered for its missing-argument message.
+  only covered for its refusals (`TestMissingArgs_ExitsNonZero`,
+  `TestNoFolderIsRefusedWhereItCannotApply`); that `--no-folder` needs an existing `-d`
+  is not covered.
 
 ### `description.txt`: the album's description, next to the cover
 

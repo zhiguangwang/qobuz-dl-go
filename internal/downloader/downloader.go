@@ -62,6 +62,10 @@ type Options struct {
 	// MetaOnly saves each album's album.json and nothing else: no audio, no
 	// cover, no description. See saveAlbumJSON.
 	MetaOnly bool
+	// NoFolder, with MetaOnly, writes album.json straight into Directory: no
+	// album folder is named or made. That is for a folder that already holds
+	// the album under whatever name it has, so the run takes a single album.
+	NoFolder bool
 	// Version is the program's version, written to the vendor string of every
 	// FLAC tagged. See vendorString.
 	Version string
@@ -243,6 +247,12 @@ func (d *Downloader) HandleURL(ctx context.Context, rawURL string) error {
 	// or a playlist is not turned into its albums, it is refused.
 	if d.Opts.MetaOnly && (urlType == "track" || urlType == "playlist") {
 		return fmt.Errorf("%s has no %s: give an album, artist or label URL (%s)", urlType, albumFile, rawURL)
+	}
+
+	// Without a folder each, the albums of an artist or a label would all be
+	// written to the same file.
+	if d.Opts.MetaOnly && d.Opts.NoFolder && urlType != "album" {
+		return fmt.Errorf("--no-folder writes one %s into the directory: give a single album URL (%s)", albumFile, rawURL)
 	}
 
 	switch urlType {

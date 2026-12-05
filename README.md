@@ -284,6 +284,18 @@ It goes into the folder a download would use, so run it with the same `-d`,
 `-q` and `--folder-format` you downloaded with. It takes album, artist and
 label URLs; a track or a playlist has no `album.json` and is refused.
 
+If the album's folder has another name (you renamed it, or downloaded it with
+other settings), that would create a second folder beside it. `--no-folder`
+writes `album.json` straight into the directory you give with `-d` instead:
+
+```bash
+cd "Radiohead - In Rainbows"
+qobuz-dl meta --no-folder -d . https://www.qobuz.com/us-en/album/.../abc123
+```
+
+It takes one album URL, and the directory must already exist. Without `-d`
+the file goes into your download directory itself.
+
 ### Audio quality
 
 | Use `-q` | What it is |
@@ -620,6 +632,7 @@ They can go before the command, after it or after its arguments (see
 | `--tui` | Full-screen download view for `dl`/`lucky`/`csv` (see also the `tui` command) |
 | `--no-db` | Re-download even things you already have |
 | `--dry-run` | Download nothing: print the folders, files and tags the run would write (`dl`/`lucky`/`csv`/`fun`) |
+| `--no-folder` | With `meta`: write `album.json` into the `-d` directory itself, not a folder named after the album (one album URL) |
 | `--debug <file>` | Log every HTTP request and the JSON Qobuz answers to `<file>`, with tokens and keys redacted (any command) |
 | `--folder-format` | Album folder name template |
 | `--track-format` | Track file name template |

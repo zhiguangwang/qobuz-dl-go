@@ -148,6 +148,35 @@ func TestMissingArgs_ExitsNonZero(t *testing.T) {
 	}
 }
 
+// TestNoFolderIsRefusedWhereItCannotApply: --no-folder writes one album.json
+// into the directory, so it is refused for another command and for a second
+// URL. Both before any config load, so they stay offline.
+func TestNoFolderIsRefusedWhereItCannotApply(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{"another command", []string{"dl", "--no-folder", "https://open.qobuz.com/album/a"}, "--no-folder only applies to the meta command"},
+		{"two URLs", []string{"meta", "--no-folder", "https://open.qobuz.com/album/a", "https://open.qobuz.com/album/b"}, "takes a single album URL (got 2)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := exec.Command(binaryPath, c.args...)
+			cmd.Env = testEnv(t.TempDir())
+			cmd.Stdin = strings.NewReader("")
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err == nil {
+				t.Errorf("exit code = 0, want non-zero")
+			}
+			if !strings.Contains(stderr.String(), c.wantStderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), c.wantStderr)
+			}
+		})
+	}
+}
+
 func TestShowConfig_NoConfig_Exits(t *testing.T) {
 	// With HOME pointing to empty dir, config doesn't exist.
 	// Either it prompts for config (stdin closed -> error) or shows error.

@@ -671,37 +671,49 @@ func TestIntegration_AlbumDescription(t *testing.T) {
 // as album.json in the album folder, indented by two spaces and otherwise as
 // it was sent, replacing an earlier one.
 // With MetaOnly it is all the run writes, and all it asks for besides the
-// link that names the folder; a track or a playlist is refused.
+// link that names the folder; a track or a playlist is refused. With NoFolder
+// too it goes straight into the directory, that link is not asked for, and
+// only an album is taken.
 func TestIntegration_AlbumJSON(t *testing.T) {
 	const albumURL = "https://open.qobuz.com/album/alb1"
-	file := "Test Artist - Test Album/" + albumFile
+	inFolder := "Test Artist - Test Album/" + albumFile
 	cases := []struct {
 		name      string
 		metaOnly  bool
+		noFolder  bool
 		existing  string
 		url       string
 		wantErr   string
 		wantFiles []string
 	}{
-		{"download", false, "", albumURL, "", []string{
+		{"download", false, false, "", albumURL, "", []string{
 			"Test Artist - Test Album/1. First Song.flac",
 			"Test Artist - Test Album/2. Second Song.flac",
 			"Test Artist - Test Album/3. Third Song.flac",
-			file,
+			inFolder,
 			"Test Artist - Test Album/cover.jpg",
 			"Test Artist - Test Album/description.txt",
 		}},
-		{"download replaces an earlier one", false, `{"old":true}`, albumURL, "", nil},
-		{"meta only", true, "", albumURL, "", []string{file}},
-		{"meta only replaces an earlier one", true, `{"old":true}`, albumURL, "", []string{file}},
-		{"meta only, track", true, "", "https://open.qobuz.com/track/102", "track has no album.json", []string{}},
-		{"meta only, playlist", true, "", "https://open.qobuz.com/playlist/7", "playlist has no album.json", []string{}},
+		{"download replaces an earlier one", false, false, `{"old":true}`, albumURL, "", nil},
+		{"meta only", true, false, "", albumURL, "", []string{inFolder}},
+		{"meta only replaces an earlier one", true, false, `{"old":true}`, albumURL, "", []string{inFolder}},
+		{"meta only, track", true, false, "", "https://open.qobuz.com/track/102", "track has no album.json", []string{}},
+		{"meta only, playlist", true, false, "", "https://open.qobuz.com/playlist/7", "playlist has no album.json", []string{}},
+		{"no folder", true, true, "", albumURL, "", []string{albumFile}},
+		{"no folder replaces an earlier one", true, true, `{"old":true}`, albumURL, "", []string{albumFile}},
+		{"no folder, artist", true, true, "", "https://open.qobuz.com/artist/55", "single album URL", []string{}},
+		{"no folder, label", true, true, "", "https://open.qobuz.com/label/9", "single album URL", []string{}},
+		{"no folder, track", true, true, "", "https://open.qobuz.com/track/102", "track has no album.json", []string{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			q := newFakeQobuz(t, threeTracks())
 			q.description = "<p>Café</p>"
-			d, dir := newTestDownloader(t, q, func(o *Options) { o.MetaOnly = c.metaOnly })
+			d, dir := newTestDownloader(t, q, func(o *Options) { o.MetaOnly, o.NoFolder = c.metaOnly, c.noFolder })
+			file := inFolder
+			if c.noFolder {
+				file = albumFile
+			}
 			path := filepath.Join(dir, filepath.FromSlash(file))
 			if c.existing != "" {
 				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -757,6 +769,14 @@ func TestIntegration_AlbumJSON(t *testing.T) {
 			}
 			if n := q.count("/img/cover.jpg") + len(q.genreReqs); n != 0 {
 				t.Errorf("%d cover and genre requests, want none", n)
+			}
+			// The link is only asked for to name the folder.
+			wantLinks := 1
+			if c.noFolder || c.wantErr != "" {
+				wantLinks = 0
+			}
+			if n := q.count("/track/getFileUrl"); n != wantLinks {
+				t.Errorf("%d track/getFileUrl requests, want %d", n, wantLinks)
 			}
 		})
 	}

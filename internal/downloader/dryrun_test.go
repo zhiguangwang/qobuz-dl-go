@@ -74,6 +74,9 @@ func TestIntegration_DryRunPlanIsWhatARunWrites(t *testing.T) {
 		{"album.json only", threeTracks(), func(o *Options) { o.MetaOnly = true }, func(d *Downloader) error {
 			return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/album/alb1"})
 		}},
+		{"album.json only, no folder", threeTracks(), func(o *Options) { o.MetaOnly, o.NoFolder = true, true }, func(d *Downloader) error {
+			return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/album/alb1"})
+		}},
 		{"single track", threeTracks(), nil, func(d *Downloader) error {
 			return d.DownloadURLs(context.Background(), []string{"https://open.qobuz.com/track/102"})
 		}},

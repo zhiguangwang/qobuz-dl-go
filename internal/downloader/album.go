@@ -56,6 +56,12 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 		return fmt.Errorf("album metadata %s: %w", albumID, err)
 	}
 
+	// The folder is the user's: nothing has to be looked up to name one, and
+	// an album that a download would skip still has its metadata.
+	if d.Opts.MetaOnly && d.Opts.NoFolder {
+		return d.saveAlbumJSON(body, baseDir)
+	}
+
 	if d.shouldSkipAlbum(meta, albumID) {
 		return nil
 	}

@@ -61,6 +61,7 @@ type cliFlags struct {
 	TUI          bool
 	DryRun       bool
 	MetaOnly     bool // set by the meta command, not by a flag
+	NoFolder     bool // meta only: album.json goes straight into -d
 }
 
 func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
@@ -81,6 +82,7 @@ func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
 	fs.BoolVar(&f.TUI, "tui", false, "")
 	fs.BoolVar(&f.DryRun, "dry-run", false, "")
 	fs.BoolVar(&f.DryRun, "dryrun", false, "")
+	fs.BoolVar(&f.NoFolder, "no-folder", false, "")
 	return f
 }
 
@@ -103,8 +105,11 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		dir = defaultDownloadDir
 	}
 	resolve := func(dir string) (string, error) { return config.ResolveDir(dir, true) }
-	if f.DryRun { // a dry run does not create it
+	switch {
+	case f.DryRun: // a dry run does not create it
 		resolve = config.ExpandDir
+	case f.NoFolder: // the album's folder, which is there or the path is wrong
+		resolve = func(dir string) (string, error) { return config.ResolveDir(dir, false) }
 	}
 	resolvedDir, err := resolve(dir)
 	if err != nil {
@@ -171,6 +176,7 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		Workers:         workers,
 		DryRun:          f.DryRun,
 		MetaOnly:        f.MetaOnly,
+		NoFolder:        f.NoFolder,
 		Version:         buildVersion(),
 	}
 	return downloader.New(client, opts)

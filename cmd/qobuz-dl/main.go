@@ -59,6 +59,7 @@ Commands:
   dl  <URL...>       Download by URL (album/track/artist/label/playlist)
   meta <URL...>      Save only album.json, the album's metadata as Qobuz sends it,
                      into each album's folder (album/artist/label)
+                     With --no-folder: straight into -d, for one album URL
   lucky <query>      Download first N search results
   csv <file.csv>     Batch download from a TuneMyMusic CSV export
   oauth [code|url]   Login via OAuth (recommended)
@@ -84,6 +85,8 @@ Options:
   --no-db            Bypass downloads database
   --workers N        Concurrent track downloads per album (overrides 'workers' in config.ini; default 3)
   --tui              Full-screen download UI (dl/lucky/csv)
+  --no-folder        meta: write album.json into -d itself, an existing folder, instead
+                     of a folder named after the album (one album URL)
   --dry-run          Download nothing: print the folders, files and tags a run would write
   --debug <file>     Log every HTTP request and JSON response to <file> (secrets redacted)
   --folder-format    Folder naming format string
@@ -160,6 +163,9 @@ func main() {
 		os.Exit(0)
 	}
 	cmdArgs := args[1:]
+	if flags.NoFolder && args[0] != "meta" {
+		fatalf("--no-folder only applies to the meta command")
+	}
 
 	switch args[0] {
 	case "fun":
@@ -373,9 +379,15 @@ func runDL(ctx context.Context, args []string, f *cliFlags) {
 
 // runMeta saves album.json for every album the URLs name, and nothing else.
 // The folder is the one a download would use, so the options that name it
-// (-d, -q, --folder-format) mean what they mean for dl.
+// (-d, -q, --folder-format) mean what they mean for dl. With --no-folder it
+// is -d itself: one album, written into the folder that already holds it.
 func runMeta(ctx context.Context, args []string, f *cliFlags) {
 	requireArgs(args, "meta", "provide at least one album, artist or label URL")
+	// Refused here, before the config is loaded or anything is asked for: a
+	// second album would be written over the first.
+	if f.NoFolder && len(args) > 1 {
+		fatalf("meta: --no-folder writes one album.json into the directory, so it takes a single album URL (got %d)", len(args))
+	}
 	f.MetaOnly = true
 	runDownloads(ctx, mustDownloader(ctx, f), f, args)
 }
