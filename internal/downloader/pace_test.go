@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -9,7 +10,7 @@ import (
 
 // pacedEvents runs fn against a Downloader with a delay set and returns what
 // reached Qobuz, in order, one letter each: A album/get, L track/getFileUrl,
-// T track/get, D an audio file, and s for a pause — which the test does not
+// T track/get, S track/search, D an audio file, and s for a pause — which the test does not
 // sit through, it only notes that it was asked for and how long.
 func pacedEvents(t *testing.T, tracks int, tweak func(*Options), fn func(*Downloader, string)) (string, []time.Duration) {
 	t.Helper()
@@ -49,6 +50,8 @@ func pacedEvents(t *testing.T, tracks int, tweak func(*Options), fn func(*Downlo
 			sb.WriteByte('L')
 		case strings.HasSuffix(u, "/track/get"):
 			sb.WriteByte('T')
+		case strings.HasSuffix(u, "/track/search"):
+			sb.WriteByte('S')
 		case strings.HasPrefix(u, "/audio/"):
 			sb.WriteByte('D')
 		}
@@ -80,6 +83,9 @@ func TestIntegration_DelayBetweenTracks(t *testing.T) {
 	albums := []map[string]interface{}{{"name": "Artist", "albums": map[string]interface{}{"items": []interface{}{
 		map[string]interface{}{"id": "alb1"}, map[string]interface{}{"id": "alb1"},
 	}}}}
+	withDB := func(o *Options) {
+		o.NoDB, o.DBPath, o.NoM3U = false, filepath.Join(t.TempDir(), "downloads.db"), true
+	}
 	cases := []struct {
 		name  string
 		tweak func(*Options)
@@ -122,6 +128,42 @@ func TestIntegration_DelayBetweenTracks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "AL s AL"},
+		// With a DB, what is on disk is found with nothing asked of Qobuz,
+		// and what asks nothing owes no pause: the album's own album/get
+		// comes after the pause the last track left, and so does the first
+		// entry of a playlist run again; the entries after it wait for
+		// nothing.
+		{"album again", withDB, func(t *testing.T, d *Downloader, dir string) {
+			for range 2 {
+				if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "ALD s LD s LD s A"},
+		{"playlist again", withDB, func(t *testing.T, d *Downloader, dir string) {
+			for range 2 {
+				if err := d.downloadPlaylist(context.Background(), playlist(3)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "LTD s LTD s LTD s"},
+		{"single track again", withDB, func(t *testing.T, d *Downloader, dir string) {
+			for range 3 {
+				if err := d.downloadTrackByID(context.Background(), "101", dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "LTD"},
+		// A csv row is searched for before it is known to be on disk: that
+		// is a request, and the rows stay spaced.
+		{"csv again", withDB, func(t *testing.T, d *Downloader, dir string) {
+			csv := writeCSV(t, "Track name,Artist name\nSong 1,A\nSong 2,A\n")
+			for range 2 {
+				if failed, err := d.DownloadCSV(context.Background(), csv, ""); err != nil || failed != 0 {
+					t.Fatalf("DownloadCSV = %d, %v", failed, err)
+				}
+			}
+		}, "SLTD s SLTD s S s S"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

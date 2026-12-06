@@ -96,6 +96,7 @@ type Downloader struct {
 	Client     *api.Client
 	Opts       Options
 	db         *downloadDB
+	layout     string // the settings a recorded path holds for, see layoutKey
 	httpClient *http.Client
 	retryDelay time.Duration // base of the retry backoff; tests shrink it
 
@@ -273,6 +274,7 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 		retryDelay: time.Second,
 		pace:       newPacer(opts.Delay),
 	}
+	dl.layout = layoutKey(opts)
 	dl.frames.out = os.Stdout
 	if dl.pace != nil {
 		// The bars ask the pacer; the TUI has to be told.

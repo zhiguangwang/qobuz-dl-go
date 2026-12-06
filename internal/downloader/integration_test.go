@@ -1155,8 +1155,9 @@ func TestIntegration_TrackNumberWidthFollowsTheDisc(t *testing.T) {
 // Asserting "no audio re-downloaded" is not enough: downloadAndTag also bails
 // out on an os.Stat of the final file, so that holds even with the DB
 // disabled. The DB acts earlier, in collectTrackJobs, and its observable
-// effect is that no track/getFileUrl call is made at all. resolveFormat still
-// makes exactly one for the first track, so that is the expected floor.
+// effect is that no track/getFileUrl call is made at all: not for the tracks,
+// and not to name the folder either, since the DB remembers the format the
+// album came in (see known_test.go for what that depends on).
 func TestIntegration_DBSkipsSecondRun(t *testing.T) {
 	q := newFakeQobuz(t, threeTracks())
 	dbPath := filepath.Join(t.TempDir(), "downloads.db")
@@ -1184,8 +1185,8 @@ func TestIntegration_DBSkipsSecondRun(t *testing.T) {
 	if got := q.fileHits.Load(); got != 3 {
 		t.Errorf("second run re-downloaded audio: %d files served in total, want 3", got)
 	}
-	if got := q.count("/track/getFileUrl") - before; got != 1 {
-		t.Errorf("second run made %d getFileUrl calls, want 1 (resolveFormat only) — "+
+	if got := q.count("/track/getFileUrl") - before; got != 0 {
+		t.Errorf("second run made %d getFileUrl calls, want none — "+
 			"the DB did not skip the tracks", got)
 	}
 }

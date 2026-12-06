@@ -165,7 +165,7 @@ func (d *Downloader) DownloadCSV(ctx context.Context, csvPath, failedPath string
 			fmt.Fprintf(d.termOut(), "  \033[32m→ id=%s, queued\033[0m\n", trackID)
 		}
 		return trackID, err
-	}, d.Opts.Directory)
+	}, true, d.Opts.Directory)
 
 	reached := 0
 	for i, r := range results {

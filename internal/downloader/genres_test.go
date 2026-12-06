@@ -75,7 +75,7 @@ func TestIntegration_GenrePerLevel(t *testing.T) {
 		}, []string{"1. First Song.flac", "2. Second Song.flac", "3. Third Song.flac"}},
 		{"loose tracks", func(d *Downloader, dir string) error {
 			ids := []string{"101", "102", "103"}
-			for _, r := range d.downloadTrackBatch(context.Background(), len(ids), func(_ context.Context, i int) (string, error) { return ids[i], nil }, dir) {
+			for _, r := range d.downloadTrackBatch(context.Background(), len(ids), func(_ context.Context, i int) (string, error) { return ids[i], nil }, false, dir) {
 				if r.err != nil {
 					return r.err
 				}

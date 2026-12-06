@@ -135,7 +135,7 @@ func (d *Downloader) downloadPlaylist(ctx context.Context, pages []map[string]in
 	fmt.Fprintf(d.termOut(), "\033[33mDownloading playlist: %s (%d tracks)\033[0m\n", name, len(ids))
 	results := d.downloadTrackBatch(ctx, len(ids), func(_ context.Context, i int) (string, error) {
 		return ids[i], nil
-	}, dir)
+	}, false, dir)
 	var errs []error
 	for i, r := range results {
 		if r.outcome == failed {

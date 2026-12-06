@@ -34,7 +34,9 @@ type batchResult struct {
 // cover must be on disk before either is tagged.
 //
 // idAt returns "" with no error when there is nothing to fetch for entry i.
-func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ctx context.Context, i int) (string, error), baseDir string) []batchResult {
+// asks says that idAt asks Qobuz for the id (a CSV row is searched for): an
+// entry then owes the pause after it even when nothing else is asked for it.
+func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ctx context.Context, i int) (string, error), asks bool, baseDir string) []batchResult {
 	results := make([]batchResult, n)
 	workers := max(1, d.Opts.Workers)
 
@@ -94,6 +96,16 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 				continue
 			}
 			first[id] = i
+			// Already downloaded, and the DB knows where: no link, no metadata.
+			if d.skipKnownTrack(id, baseDir) {
+				results[i] = batchResult{outcome: fetched}
+				if asks {
+					d.pace.finish()
+				} else {
+					d.pace.release()
+				}
+				continue
+			}
 			t, err := d.prepareTrack(ctx, id, baseDir, i+1)
 			if ctx.Err() != nil {
 				d.pace.release()

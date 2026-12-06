@@ -1005,7 +1005,7 @@ func TestIntegration_VendorNamesTheVersion(t *testing.T) {
 			if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
 				t.Fatal(err)
 			}
-			if err := d.downloadTrackBatch(context.Background(), 1, func(context.Context, int) (string, error) { return "102", nil }, dir)[0].err; err != nil {
+			if err := d.downloadTrackBatch(context.Background(), 1, func(context.Context, int) (string, error) { return "102", nil }, false, dir)[0].err; err != nil {
 				t.Fatal(err)
 			}
 			album := filepath.Join(dir, "Test Artist - Test Album")

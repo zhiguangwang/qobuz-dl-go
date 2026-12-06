@@ -58,7 +58,7 @@ internal/downloader/
   csvbatch.go        csv command
   interactive.go     REPL for fun
   oauth.go           OAuth flow
-  db.go              DB of downloaded tracks (one id per line)
+  db.go              DB of downloaded tracks: the id, where it went, each album's format
   dryrun.go          --dry-run: dryPlan, makeDir, planTrack, planExtra, finishDryRun
   helpers.go         M3U, sanitize, safeJoin, validateFormats, limitNameBytes
 internal/httplog/    --debug: logging http.RoundTripper, redaction
@@ -576,7 +576,8 @@ only that.
 - **`meta` is `dl` with `Options.MetaOnly`**: `downloadAlbum` returns right after
   `saveAlbumJSON`. The folder is the one a download would use, which costs the first
   track's `track/getFileUrl` (bit depth and sampling rate are in the default folder
-  format); no cover, no description, no `genre/get`, no audio, nothing in the DB. With
+  format) unless the album is on disk and its format remembered (see "What is on disk
+  costs no link"); no cover, no description, no `genre/get`, no audio, nothing in the DB. With
   another `-q` or `--folder-format` than the download had, it lands in another folder.
   A track or playlist URL is refused in `HandleURL`, before any request.
 - **`meta --no-folder` writes into `-d` itself** (asked for by the user, 2026-12-05): the
@@ -693,6 +694,46 @@ a warning: `tagAndRename` returns the `Rename` error, or it would be in the DB w
 on disk. **`downloadExtra` writes to `.tmp` and renames**: an existing `cover.jpg` is not
 requested again, so an error page or a cut-off download would stay forever.
 
+### What is on disk costs no link
+
+A run again must not spend `track/getFileUrl` requests on what it already has: they are
+what a block is guessed to count (see "Delay between tracks"). Where a track goes depends
+on the format a link reports — bit depth and sampling rate are in the default folder
+name, and the extension follows the bytes — so finding a file used to need a link:
+
+- **a loose track** (playlist, csv, track URL) asked for its link and its `track/get`
+  first and looked on disk after: a playlist run again cost two requests per track;
+- **an album** asked for one link to name its folder: one request per album, a hundred
+  for a discography downloaded long ago.
+
+`album/get` does not replace the link: `maximum_bit_depth` is the best the album exists
+in, not what this `-q`, this subscription or a fallback is served. A guess from it that
+is wrong looks in a folder that is not there and downloads the album again.
+
+So the DB records what the link said (`db.go`; lines are appended, the last one counts):
+
+- `<id> TAB <layout> TAB <path>`: a track and the file it is in. `skipKnownTrack` skips
+  a loose track **before any request** when the path was recorded for a loose track of
+  a run with the same `-q`, folder format and track format **into the same directory**
+  (`looseLayout`), and the file is there. Anything else — another quality, the same
+  track in its album's folder or in another playlist's — and this run would write a
+  file of its own: it goes the long way, as before.
+- `album=<id> TAB <layout> TAB <format> TAB <bit depth> TAB <rate>`: the format an
+  album was delivered in. `albumFormat` uses it instead of the link **only when, with
+  it, every track is in the DB and on disk** (`haveWholeAlbum`). With a track left to
+  download the link is asked for: what Qobuz serves can change, and a folder named
+  after last time's answer would hold something else. `album/get` is still sent, and
+  `album.json` and the extras are written as on any run.
+- `<id>` alone, as every line was: still a downloaded track. **The first run after
+  finds it the long way and records the rest**, so the run after that is the free one.
+- A dry run reads the records and writes none. `--no-db` has none: every track on disk
+  costs its link again.
+- The layout is a hash of the settings (`layoutKey`). An older binary reads a new line
+  as an id it does not know: it asks for that track's link, finds the file and leaves it.
+- Tests: `TestIntegration_LooseTrackOnDiskAsksNothing`,
+  `TestIntegration_AlbumOnDiskAsksForNoLink`, `TestDownloadDBLines`, the "again" cases
+  of `TestIntegration_DelayBetweenTracks`. **Not measured**: a real library.
+
 ### Delay between tracks (`--delay N`, `delay` in `config.ini`)
 
 Asked for by the user, 2026-12-06, after their account was blocked: lower the rate at
@@ -714,8 +755,9 @@ here was measured against it. It is off by default.
   nothing of Qobuz (a repeated playlist entry): no pause is owed.
 - **Inside one track nothing is paused**: a quality fallback, a renewed link, a retry.
 - **A track that asks for its link and downloads nothing still owes the pause**: one
-  already on disk, one Qobuz does not serve, every track of a dry run. The request is
-  what is being spaced out, not the bytes.
+  on disk that the DB does not place, one Qobuz does not serve, every track of a dry
+  run. The request is what is being spaced out, not the bytes. **One the DB finds on
+  disk asks nothing and owes none** (`release`), except a csv row: its search went out.
 - **Between albums too**: `downloadAlbum` pauses before `album/get` and marks on the way
   out, so an artist whose albums are all skipped does not send one `album/get` after
   another. After a track that mark changes nothing: a second `mark` replaces the first.

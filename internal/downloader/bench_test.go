@@ -286,7 +286,7 @@ func BenchmarkMicroDBAdd(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if err := db.add(strconv.Itoa(i)); err != nil {
+		if err := db.add(strconv.Itoa(i), "", ""); err != nil {
 			b.Fatal(err)
 		}
 	}

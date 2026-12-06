@@ -101,7 +101,7 @@ func TestAlreadyHave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.add("in-db"); err != nil {
+	if err := db.add("in-db", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	d := &Downloader{db: db}

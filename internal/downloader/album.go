@@ -80,8 +80,8 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 		return nil
 	}
 
-	// Resolve format info from first track
-	fileFormat, bitDepth, samplingRate, asked := d.resolveFormat(ctx, meta)
+	// The format the album is delivered in: remembered, or from a link.
+	fileFormat, bitDepth, samplingRate, asked := d.albumFormat(ctx, meta, albumID, baseDir)
 	// Asked for, not delivered: an album can open with a track that only
 	// exists as MP3 and go on in FLAC, and those tracks hold the genres.
 	var genres []string
@@ -90,7 +90,6 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	}
 	title := getTitle(meta)
 	artist := nestedStr(meta, "artist", "name")
-	year := releaseYear(meta)
 
 	tracklist, _ := meta["tracks"].(map[string]interface{})
 	rawItems, _ := tracklist["items"].([]interface{})
@@ -103,19 +102,7 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	}
 	d.announceAlbum(title, artist, quality, len(rawItems))
 
-	// Build folder name. Individual values are sanitised inside
-	// expandPlaceholders, so literal "/" written in FolderFormat survives as a
-	// subfolder separator (translated to the OS separator by filepath.FromSlash).
-	folderFmt := cleanFormatStr(d.termOut(), d.Opts.FolderFormat, fileFormat)
-	folderName := expandPlaceholders(folderFmt, map[string]string{
-		"{artist}":        artist,
-		"{album}":         title,
-		"{year}":          year,
-		"{bit_depth}":     fmt.Sprintf("%v", bitDepth),
-		"{sampling_rate}": fmt.Sprintf("%v", samplingRate),
-		"{format}":        fileFormat,
-	})
-	albumDir, err := safeJoin(baseDir, filepath.FromSlash(folderName))
+	albumDir, err := d.albumFolder(d.termOut(), meta, baseDir, fileFormat, bitDepth, samplingRate)
 	if err != nil {
 		return fmt.Errorf("resolve album directory: %w", err)
 	}
@@ -176,6 +163,92 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	}
 	fmt.Fprintf(d.termOut(), "\033[32m✓  Completed: %s\033[0m\n\n", title)
 	return nil
+}
+
+// albumFolder is the folder of an album delivered in the given format.
+// Individual values are sanitised inside expandPlaceholders, so literal "/"
+// written in FolderFormat survives as a subfolder separator (translated to
+// the OS separator by filepath.FromSlash). What cleanFormatStr has to say
+// goes to w.
+func (d *Downloader) albumFolder(w io.Writer, meta map[string]interface{}, baseDir, fileFormat string, bitDepth, samplingRate interface{}) (string, error) {
+	folderFmt := cleanFormatStr(w, d.Opts.FolderFormat, fileFormat)
+	folderName := expandPlaceholders(folderFmt, map[string]string{
+		"{artist}":        nestedStr(meta, "artist", "name"),
+		"{album}":         getTitle(meta),
+		"{year}":          releaseYear(meta),
+		"{bit_depth}":     fmt.Sprintf("%v", bitDepth),
+		"{sampling_rate}": fmt.Sprintf("%v", samplingRate),
+		"{format}":        fileFormat,
+	})
+	return safeJoin(baseDir, filepath.FromSlash(folderName))
+}
+
+// albumFormat is resolveFormat that asks nothing of Qobuz for an album
+// already downloaded.
+//
+// The folder is named after the format a track/getFileUrl answer reports, so
+// an album whose every track was on disk still cost one such request per run
+// just to find them: a discography downloaded long ago, a hundred requests
+// to fetch nothing. The DB now remembers the format each album came in, and
+// it is taken from there when, with it, every track is found.
+//
+// Only then. With a track left to download the link is asked for as before:
+// what Qobuz serves can change, and a folder named after last time's answer
+// would hold files that are something else.
+func (d *Downloader) albumFormat(ctx context.Context, meta map[string]interface{}, albumID, baseDir string) (fileFormat string, bitDepth, samplingRate interface{}, asked urlAnswers) {
+	if d.db != nil {
+		if e, ok := d.db.album(albumID); ok && e.layout == d.layout {
+			// As resolveFormat leaves them: nil when there is none to name.
+			if e.bitDepth != "" && e.samplingRate != "" {
+				bitDepth, samplingRate = e.bitDepth, e.samplingRate
+			}
+			if d.haveWholeAlbum(meta, baseDir, e.format, bitDepth, samplingRate) {
+				return e.format, bitDepth, samplingRate, nil
+			}
+		}
+	}
+	fileFormat, bitDepth, samplingRate, asked = d.resolveFormat(ctx, meta)
+	// "Unknown" is no answer to remember, and a dry run writes nothing.
+	if d.db != nil && !d.Opts.DryRun && fileFormat != "Unknown" {
+		e := albumEntry{layout: d.layout, format: fileFormat}
+		if bitDepth != nil && samplingRate != nil {
+			e.bitDepth, e.samplingRate = fmt.Sprintf("%v", bitDepth), fmt.Sprintf("%v", samplingRate)
+		}
+		if err := d.db.rememberAlbum(albumID, e); err != nil {
+			fmt.Fprintf(d.termOut(), "\033[33mWarning: could not record album in DB: %v\033[0m\n", err)
+		}
+	}
+	return fileFormat, bitDepth, samplingRate, asked
+}
+
+// haveWholeAlbum reports whether every track of the album is in the DB and on
+// disk where an album delivered in the given format puts it. It is the check
+// collectTrackJobs makes, and says nothing: that one speaks for the run.
+func (d *Downloader) haveWholeAlbum(meta map[string]interface{}, baseDir, fileFormat string, bitDepth, samplingRate interface{}) bool {
+	items, _ := walkKeys(meta, []string{"tracks", "items"}).([]interface{})
+	albumDir, err := d.albumFolder(io.Discard, meta, baseDir, fileFormat, bitDepth, samplingRate)
+	if err != nil || len(items) == 0 {
+		return false
+	}
+	trackFmt := cleanFormatStr(io.Discard, d.Opts.TrackFormat, fileFormat)
+	digits := discDigits(items)
+	for _, it := range items {
+		track, ok := it.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if !d.db.has(idStr(track["id"])) {
+			return false
+		}
+		path, err := finalTrackPath(discDir(albumDir, track, digits), track, meta, trackFmt, d.Opts.Quality == 5)
+		if err != nil {
+			return false
+		}
+		if _, err := os.Stat(path); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // reportIncomplete closes an album some of whose tracks failed. Each failure
@@ -578,12 +651,13 @@ func (d *Downloader) downloadJob(ctx context.Context, j readyJob, meta map[strin
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, genres, art, false, trackFmt, j.bar); err != nil {
+	finalFile, err := d.downloadAndTag(ctx, j.trackDir, j.trackURL, j.track, meta, genres, art, false, trackFmt, j.bar)
+	if err != nil {
 		d.failTrack(j.bar, j.trackID, err)
 		fmt.Fprintf(d.termOut(), "\033[31mTrack %s failed: %v. Skipping...\033[0m\n", j.trackID, err)
 		return err
 	}
-	d.recordDownloaded(j.trackID)
+	d.recordDownloaded(j.trackID, d.layout, finalFile)
 	return nil
 }
 

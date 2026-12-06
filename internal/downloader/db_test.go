@@ -19,8 +19,8 @@ func TestDownloadDB(t *testing.T) {
 		t.Error("expected has(abc) == false on empty DB")
 	}
 
-	db.add("abc")
-	db.add("def")
+	db.add("abc", "", "")
+	db.add("def", "", "")
 
 	if !db.has("abc") {
 		t.Error("expected has(abc) == true after add")
@@ -33,7 +33,7 @@ func TestDownloadDB(t *testing.T) {
 	}
 
 	// Adding the same ID twice must not duplicate entries
-	db.add("abc")
+	db.add("abc", "", "")
 	data, _ := os.ReadFile(path)
 	count := 0
 	for _, line := range splitLines(string(data)) {

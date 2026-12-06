@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -18,6 +19,10 @@ import (
 
 // downloadTrackByID downloads one track on its own, into its album's folder.
 func (d *Downloader) downloadTrackByID(ctx context.Context, trackID, baseDir string) error {
+	// Before the pause: nothing is asked of Qobuz for it, so none is owed.
+	if d.skipKnownTrack(trackID, baseDir) {
+		return nil
+	}
 	if err := d.pace.pause(ctx, ""); err != nil {
 		return err
 	}
@@ -47,16 +52,20 @@ type looseTrack struct {
 	art      []byte   // the cover to embed when it is not cover.jpg, from fetchEmbedArt
 	trackFmt string
 	title    string
-	idx      int // its position in the batch, for its bar
+	idx      int    // its position in the batch, for its bar
+	layout   string // what the DB records its file under, see looseLayout
 }
 
 // prepareTrack does everything for a loose track short of downloading it: the
 // link and the metadata, the folder, the skip check, the cover and the header.
 // It returns nil, nil for a track already downloaded. idx is the track's
 // position in its batch.
+//
+// Its callers try skipKnownTrack first: a track is only here because the DB
+// could not say where it is.
 func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, idx int) (*looseTrack, error) {
-	// The skip check is deferred until trackDir + trackFmt are known so it
-	// can look at the exact output path; see the alreadyHave call below.
+	// The path depends on the format the link reports, so this skip check
+	// comes after the link; see the alreadyHave call below.
 	trackURL, err := d.fileURL(ctx, trackID)
 	if err != nil {
 		if d.Opts.DryRun {
@@ -123,6 +132,9 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 				d.dryf("  skip    %s (already downloaded)", finalPath)
 				return nil, nil
 			}
+			// Recorded by its id alone, or under other settings: with its
+			// place the next run skips it before the link.
+			d.recordDownloaded(trackID, d.looseLayout(baseDir), finalPath)
 			fmt.Fprintf(d.termOut(), "\033[90mTrack %s already downloaded, skipping\033[0m\n", trackID)
 			return nil, nil
 		}
@@ -153,18 +165,19 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 		fmt.Fprintf(d.termOut(), "\n\033[1m♫  %s\033[0m  ·  \033[33m%s — %s\033[0m\n\n", title, performer, fileFormat)
 	}
 
-	return &looseTrack{trackID, meta, trackURL, trackDir, genres, art, trackFmt, title, idx}, nil
+	return &looseTrack{trackID, meta, trackURL, trackDir, genres, art, trackFmt, title, idx, d.looseLayout(baseDir)}, nil
 }
 
 // fetchTrack downloads a prepared track with its bar on p, which is nil
 // under the TUI.
 func (d *Downloader) fetchTrack(ctx context.Context, t *looseTrack, p *mpb.Progress) error {
 	bar := d.newBar(p, t.idx, int(nestedFloat(t.meta, "track_number")), t.title, t.trackID)
-	if err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, t.genres, t.art, true, t.trackFmt, bar); err != nil {
+	finalFile, err := d.downloadAndTag(ctx, t.dir, t.trackURL, t.meta, t.meta, t.genres, t.art, true, t.trackFmt, bar)
+	if err != nil {
 		d.failTrack(bar, t.trackID, err)
 		return err
 	}
-	d.recordDownloaded(t.trackID)
+	d.recordDownloaded(t.trackID, t.layout, finalFile)
 	fmt.Fprintf(d.termOut(), "\033[32m✓  Completed: %s\033[0m\n\n", t.title)
 	return nil
 }
@@ -179,13 +192,18 @@ func (d *Downloader) failTrack(bar ProgressBar, trackID string, err error) {
 	bar.Abort(false)
 }
 
-// recordDownloaded adds a finished track to the downloads DB, when there is
-// one. The file is already on disk, so a failure here is only a warning.
-func (d *Downloader) recordDownloaded(trackID string) {
+// recordDownloaded adds a finished track and the file it is in to the
+// downloads DB, when there is one: under d.layout for a track of an album,
+// under looseLayout for a loose one. The file is already on disk, so a
+// failure here is only a warning.
+func (d *Downloader) recordDownloaded(trackID, layout, finalFile string) {
 	if d.db == nil {
 		return
 	}
-	if err := d.db.add(trackID); err != nil {
+	if abs, err := filepath.Abs(finalFile); err == nil {
+		finalFile = abs
+	}
+	if err := d.db.add(trackID, layout, finalFile); err != nil {
 		fmt.Fprintf(d.termOut(), "\033[33mWarning: could not record track in DB: %v\033[0m\n", err)
 	}
 }
@@ -275,6 +293,61 @@ func (d *Downloader) alreadyHave(trackID, finalFile string) bool {
 	return false
 }
 
+// knownTrack is the file of a loose track that can be skipped with nothing
+// asked of Qobuz: the DB recorded where it went, as a loose track of a run
+// with these settings into baseDir, and the file is still there.
+//
+// A loose track's path depends on the format its link reports, so without the
+// record every track of a playlist run again cost a track/getFileUrl and a
+// track/get before it was found on disk. Anything else the DB holds about
+// the track says nothing here — another quality or format, another
+// directory, the same track as part of its album or of another playlist:
+// this run would write a file of its own, and the track goes the long way,
+// as before.
+func (d *Downloader) knownTrack(trackID, baseDir string) (string, bool) {
+	if d.db == nil {
+		return "", false
+	}
+	layout, path := d.db.location(trackID)
+	if path == "" || layout != d.looseLayout(baseDir) {
+		return "", false
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+// looseLayout is the layout a loose track downloaded into baseDir is
+// recorded under: the settings of the run and the directory. A track of an
+// album is recorded under d.layout alone, which is never one of these.
+func (d *Downloader) looseLayout(baseDir string) string {
+	if abs, err := filepath.Abs(baseDir); err == nil {
+		baseDir = abs
+	}
+	h := fnv.New64a()
+	h.Write([]byte(baseDir))
+	return fmt.Sprintf("%s-%016x", d.layout, h.Sum64())
+}
+
+// skipKnownTrack reports whether a loose track is one knownTrack finds, and
+// says that it is skipped.
+func (d *Downloader) skipKnownTrack(trackID, baseDir string) bool {
+	path, ok := d.knownTrack(trackID, baseDir)
+	if !ok {
+		return false
+	}
+	if d.Opts.DryRun {
+		d.plan.claim(path, trackID)
+		d.plan.count(func(p *dryPlan) *int { return &p.onDisk })
+		d.dryf("track     id %s", trackID)
+		d.dryf("  skip    %s (already downloaded)", path)
+		return true
+	}
+	fmt.Fprintf(d.termOut(), "\033[90mTrack %s already downloaded, skipping\033[0m\n", trackID)
+	return true
+}
+
 func (d *Downloader) downloadAndTag(
 	ctx context.Context,
 	dir string,
@@ -286,7 +359,7 @@ func (d *Downloader) downloadAndTag(
 	isTrack bool,
 	trackFmt string,
 	bar ProgressBar,
-) error {
+) (string, error) {
 	// A name of its own, that no other download can have: by position
 	// (".01.tmp") two runs in one folder shared it — two track URLs of one
 	// album in two terminals — and one tagged and named the other's bytes.
@@ -302,13 +375,13 @@ func (d *Downloader) downloadAndTag(
 	for {
 		isMP3, finalFile, err := d.trackTarget(dir, trackURLDict, trackMeta, albumMeta, trackFmt)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if _, err := os.Stat(finalFile); err == nil {
 			if bar != nil {
 				bar.Abort(true) // hide already-downloaded bars
 			}
-			return nil
+			return finalFile, nil
 		}
 
 		fileURL, _ := trackURLDict["url"].(string)
@@ -322,20 +395,20 @@ func (d *Downloader) downloadAndTag(
 			err = d.tagAndRename(tmpFile, dir, finalFile, trackMeta, albumMeta, genres, art, isTrack, isMP3)
 			if err != nil {
 				os.Remove(tmpFile)
-				return fmt.Errorf("save track: %w", err)
+				return "", fmt.Errorf("save track: %w", err)
 			}
-			return nil
+			return finalFile, nil
 		}
 		os.Remove(tmpFile)
 		err = fmt.Errorf("download: %w", err)
 		if ctx.Err() != nil {
-			return err
+			return "", err
 		}
 
 		// A disk that cannot be written to fails every quality alike, and so
 		// does a flac that does not run.
 		if errors.Is(err, errLocalWrite) || errors.Is(err, errMD5Tool) {
-			return err
+			return "", err
 		}
 
 		// Damaged bytes say nothing about the quality: a splice or a cut is an
@@ -344,7 +417,7 @@ func (d *Downloader) downloadAndTag(
 		// place would hide that something is wrong with the file asked for.
 		if errors.Is(err, errCorruptAudio) {
 			if refetched {
-				return err
+				return "", err
 			}
 			refetched = true
 			fmt.Fprintf(d.termOut(), "\033[33mTrack %s arrived damaged, downloading it again: %v\033[0m\n", idStr(trackMeta["id"]), err)
@@ -374,14 +447,14 @@ func (d *Downloader) downloadAndTag(
 		// up every time, while its 16-bit file downloads. So a quality whose
 		// bytes never arrive is treated like one getFileUrl turns down.
 		if !d.Opts.QualityFallback {
-			return err
+			return "", err
 		}
 		lower, q, ferr := d.fileURLBelow(ctx, idStr(trackMeta["id"]), ceiling)
 		if isBlocked(ferr) {
-			return ferr
+			return "", ferr
 		}
 		if ferr != nil {
-			return fmt.Errorf("%w, and no lower quality is available", err)
+			return "", fmt.Errorf("%w, and no lower quality is available", err)
 		}
 		ceiling = q
 		if bar != nil {
