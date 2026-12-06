@@ -133,6 +133,7 @@ const reasonNotFound = "not found"
 // DownloadCSV parses the CSV at csvPath and downloads each track via Qobuz.
 // If failedPath is non-empty, writes a CSV report of skipped/failed tracks there.
 // It returns how many tracks failed: the printed summary never reaches the TUI.
+// The error is the daily budget's when that is what stopped the import.
 func (d *Downloader) DownloadCSV(ctx context.Context, csvPath, failedPath string) (int, error) {
 	tracks, err := ParseCSV(d.termOut(), csvPath)
 	if err != nil {
@@ -191,12 +192,18 @@ func (d *Downloader) DownloadCSV(ctx context.Context, csvPath, failedPath string
 
 	printBatchSummary(d.termOut(), total, downloaded, failures, d.Opts.DryRun)
 	defer d.finishDryRun()
+	// After the report of what failed, which is written all the same: the
+	// rows left are not failures, and the next run takes them up.
+	stopped := batchStopped(results)
+	if stopped != nil {
+		fmt.Fprintf(d.termOut(), "\033[33mStopped after %d/%d rows: %v\033[0m\n", reached, total, stopped)
+	}
 
 	if d.Opts.DryRun {
 		if failedPath != "" && len(failures) > 0 {
 			d.dryf("write     %s (the %d rows that failed)", failedPath, len(failures))
 		}
-		return len(failures), nil
+		return len(failures), stopped
 	}
 	if failedPath != "" && len(failures) > 0 {
 		if err := writeFailedCSV(failedPath, failures); err != nil {
@@ -204,7 +211,7 @@ func (d *Downloader) DownloadCSV(ctx context.Context, csvPath, failedPath string
 		}
 		fmt.Fprintf(d.termOut(), "  Failed tracks saved to: %s\n", failedPath)
 	}
-	return len(failures), nil
+	return len(failures), stopped
 }
 
 // In a dry run nothing was downloaded: "downloaded" counts the rows that

@@ -85,6 +85,7 @@ type Config struct {
 	SmartDiscog    bool
 	Workers        int // concurrent track downloads per album (0 = use downloader default)
 	Delay          int // seconds between one track and the next (0 = none)
+	DailyBudget    int // track requests allowed in any 24 hours (0 = no limit)
 	// FLACMD5 says whether the MD5 signature of a FLAC is filled in with the
 	// flac program: auto, always or never. Empty when the file does not say.
 	FLACMD5  string
@@ -170,6 +171,7 @@ func Load() (*Config, error) {
 		SmartDiscog:    getBool("smart_discography"),
 		Workers:        getInt("workers", 0),
 		Delay:          getInt("delay", 0),
+		DailyBudget:    getInt("daily_budget", 0),
 		FLACMD5:        strings.ToLower(get("flac_md5", "")),
 		FilePath:       cfgFile,
 		DBPath:         filepath.Join(dir, "qobuz_dl.db"),
@@ -191,6 +193,7 @@ func setupPreferences(ctx context.Context, kv map[string]string) error {
 	kv["smart_discography"] = "false"
 	kv["workers"] = "3"
 	kv["delay"] = "0"
+	kv["daily_budget"] = "0"
 	kv["flac_md5"] = "auto"
 	kv["folder_format"] = DefaultFolder
 	kv["track_format"] = DefaultTrack
@@ -330,7 +333,7 @@ func writeINI(path string, kv map[string]string) error {
 		"download_dir", "default_quality",
 		"no_m3u", "albums_only", "no_fallback", "og_cover",
 		"embed_art", "no_cover", "no_database", "smart_discography",
-		"workers", "delay", "flac_md5",
+		"workers", "delay", "daily_budget", "flac_md5",
 		"app_id", "secrets", "private_key",
 		"folder_format", "track_format",
 	}

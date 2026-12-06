@@ -59,6 +59,7 @@ type cliFlags struct {
 	NoDB         bool
 	Workers      int
 	Delay        int // seconds; -1 when the flag was not given
+	DailyBudget  int // track requests per 24 hours; -1 when the flag was not given
 	FolderFormat string
 	TrackFormat  string
 	SmartDiscog  bool
@@ -66,6 +67,7 @@ type cliFlags struct {
 	DryRun       bool
 	MetaOnly     bool // set by the meta command, not by a flag
 	NoFolder     bool // meta only: album.json goes straight into -d
+	Shell        bool // set by the tui command: the program lives on after a run
 	FLACMD5      string
 }
 
@@ -82,6 +84,7 @@ func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
 	fs.BoolVar(&f.NoDB, "no-db", false, "")
 	fs.IntVar(&f.Workers, "workers", 0, "")
 	fs.IntVar(&f.Delay, "delay", -1, "")
+	fs.IntVar(&f.DailyBudget, "daily-budget", -1, "")
 	fs.StringVar(&f.FolderFormat, "folder-format", "", "")
 	fs.StringVar(&f.TrackFormat, "track-format", "", "")
 	fs.BoolVar(&f.SmartDiscog, "smart-discog", false, "")
@@ -147,6 +150,11 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 	if delay < 0 {
 		delay = max(0, cfg.Delay)
 	}
+	// The same for the budget: --daily-budget 0 is one run without it.
+	budget := f.DailyBudget
+	if budget < 0 {
+		budget = max(0, cfg.DailyBudget)
+	}
 
 	// Checked before any network call: an unknown id used to reach the API as
 	// is, after printing an empty "Set max quality:" line, and came back as an
@@ -178,6 +186,17 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 	if err != nil {
 		return nil, err
 	}
+	// A budget already spent stops the run here: logging in costs a
+	// request of its own, the secret check. Not the tui command: it has
+	// more to do than download, and the budget may free up while it is open.
+	var spent func() error
+	if budget > 0 {
+		l := usageLedger
+		spent = func() error { return l.Check(budget) }
+		if err := spent(); err != nil && !f.Shell {
+			return nil, err
+		}
+	}
 	client := api.New(cfg.AppID, cfg.Secrets)
 	client.OnFileURL = usageLedger.Record
 
@@ -198,6 +217,9 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		fmt.Printf("\033[33mDelay: one track at a time, %s to %s between tracks\033[0m\n",
 			time.Duration(delay)*time.Second/2, time.Duration(delay)*time.Second*3/2)
 	}
+	if budget > 0 {
+		fmt.Printf("\033[33mDaily budget: %d of %d track requests used in the last 24 hours\033[0m\n", usageLedger.Used(), budget)
+	}
 
 	opts := downloader.Options{
 		Directory:       dir,
@@ -215,6 +237,7 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		DBPath:          cfg.DBPath,
 		Workers:         workers,
 		Delay:           time.Duration(delay) * time.Second,
+		Budget:          spent,
 		DryRun:          f.DryRun,
 		MetaOnly:        f.MetaOnly,
 		NoFolder:        f.NoFolder,

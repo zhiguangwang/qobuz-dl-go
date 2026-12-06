@@ -112,7 +112,7 @@ func (d *Downloader) downloadAlbumCollection(ctx context.Context, pages []map[st
 	var errs []error
 	for _, id := range ids {
 		if err := d.downloadAlbum(ctx, id, dir); err != nil && !errors.Is(err, context.Canceled) {
-			if isBlocked(err) {
+			if stopsRun(err) {
 				return err // the albums left would get the same answer
 			}
 			errs = append(errs, fmt.Errorf("album %s: %w", id, err))
@@ -149,6 +149,11 @@ func (d *Downloader) downloadPlaylist(ctx context.Context, pages []map[string]in
 		d.planM3U(dir)
 	default:
 		makeM3U(d.termOut(), dir)
+	}
+	// Alone, like a blocked account: the tracks that failed before it are
+	// already on the terminal, and the caller stops on this one.
+	if err := batchStopped(results); err != nil {
+		return err
 	}
 	return errors.Join(errs...)
 }

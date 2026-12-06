@@ -60,6 +60,11 @@ type Options struct {
 	// of it. Set, the tracks also go one at a time whatever Workers says.
 	// Zero is no pause. See pacer.
 	Delay time.Duration
+	// Budget, when set, is asked before the first link of each track is
+	// requested. It returns an error — a *ledger.BudgetError — when the
+	// day's track requests are spent, and the run stops there. See
+	// checkBudget.
+	Budget func() error
 	// DryRun looks everything up and prints what would be written, without
 	// downloading audio or extras and without touching the disk. See dryrun.go.
 	DryRun bool
@@ -357,15 +362,20 @@ func (d *Downloader) downloadURLs(ctx context.Context, urls []string) error {
 		if isLocalFile(u) {
 			err := d.downloadFromFile(ctx, u)
 			errs = append(errs, err)
-			if isBlocked(err) {
+			if stopsRun(err) {
 				break
 			}
 			continue
 		}
 		if err := d.HandleURL(ctx, u); err != nil && !errors.Is(err, context.Canceled) {
-			fmt.Fprintf(d.termOut(), "\033[31mError: %v\033[0m\n", err)
+			// A spent budget is a stop, not a failure of this URL.
+			if isOverBudget(err) {
+				fmt.Fprintf(d.termOut(), "\033[33mStopped: %v\033[0m\n", err)
+			} else {
+				fmt.Fprintf(d.termOut(), "\033[31mError: %v\033[0m\n", err)
+			}
 			errs = append(errs, err)
-			if isBlocked(err) {
+			if stopsRun(err) {
 				break // the URLs left would get the same answer
 			}
 		}

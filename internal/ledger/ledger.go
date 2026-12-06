@@ -218,3 +218,34 @@ func Report(w io.Writer, entries []Entry, now time.Time) {
 	requests, tracks := Count(entries, now, now.Sub(entries[0].Time)+time.Second)
 	fmt.Fprintf(w, "%-14s %9d %9d   since %s\n", "All recorded", requests, tracks, entries[0].Time.Local().Format("2006-01-02"))
 }
+
+// BudgetError says a daily budget is spent: Used requests were made in the
+// last Day against a Limit, and the oldest of them stops counting at Free.
+// It is one line, for the footer of the TUI.
+type BudgetError struct {
+	Used, Limit int
+	Free        time.Time
+}
+
+func (e *BudgetError) Error() string {
+	return fmt.Sprintf("daily budget reached: %d of %d track requests were made in the last 24 hours; the next one frees up at %s",
+		e.Used, e.Limit, e.Free.Local().Format("15:04 on 2 Jan"))
+}
+
+// Check returns a *BudgetError when limit or more requests were made in the
+// last Day, and nil while there is room for one more. A limit of zero or
+// less is no budget.
+func (l *Ledger) Check(limit int) error {
+	if l == nil || limit <= 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.prune()
+	used := len(l.recent)
+	if used < limit {
+		return nil
+	}
+	// Room for one more comes when used-limit+1 of them are a Day old.
+	return &BudgetError{Used: used, Limit: limit, Free: l.recent[used-limit].Add(Day)}
+}

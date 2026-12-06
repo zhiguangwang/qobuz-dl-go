@@ -633,7 +633,8 @@ func TestUsageCommand(t *testing.T) {
 	if err := os.MkdirAll(cfgDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	stamp := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
+	base := time.Now().Truncate(time.Second)
+	stamp := func(ago time.Duration) string { return base.Add(-ago).UTC().Format(time.RFC3339) }
 	body := stamp(48*time.Hour) + "\t101\t27\n" +
 		stamp(2*time.Hour) + "\t102\t27\n" +
 		stamp(2*time.Hour) + "\t102\t7\n" +
@@ -657,6 +658,26 @@ func TestUsageCommand(t *testing.T) {
 		}
 	}
 
+	if !strings.Contains(out, "No daily budget is set") {
+		t.Errorf("no config, and the output does not say there is no budget:\n%s", out)
+	}
+
+	// With a budget in config.ini: where it stands, and when it frees up.
+	cfgFile := filepath.Join(cfgDir, "config.ini")
+	if err := os.WriteFile(cfgFile, []byte("[DEFAULT]\ndaily_budget = 5\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ = usage(); !strings.Contains(out, "Daily budget: 3 of 5 used") || strings.Contains(out, "It is spent") {
+		t.Errorf("3 used of 5:\n%s", out)
+	}
+	if err := os.WriteFile(cfgFile, []byte("[DEFAULT]\ndaily_budget = 3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	free := base.Add(22 * time.Hour).Format("15:04 on 2 Jan") // a day after the oldest of the three
+	if out, _ = usage(); !strings.Contains(out, "Daily budget: 3 of 3 used") || !strings.Contains(out, "frees up at "+free) {
+		t.Errorf("3 used of 3, want it spent until %s:\n%s", free, out)
+	}
+
 	purge := exec.Command(binaryPath, "--purge")
 	purge.Env = testEnv(tmp)
 	if out, err := purge.CombinedOutput(); err != nil {
@@ -664,5 +685,60 @@ func TestUsageCommand(t *testing.T) {
 	}
 	if got, err := os.ReadFile(ledgerFile); err != nil || string(got) != body {
 		t.Errorf("--purge touched the ledger: %v", err)
+	}
+}
+
+// TestDailyBudgetStopsBeforeLogin: a budget already spent ends the run with
+// status 3 and its notice before anything is asked of Qobuz — logging in
+// costs a track request of its own. The flag overrides the config both
+// ways, and 0 is no budget: that run goes on to the next thing it lacks,
+// the credentials.
+func TestDailyBudgetStopsBeforeLogin(t *testing.T) {
+	cases := []struct {
+		name     string
+		cfg      string
+		args     []string
+		code     int
+		inStderr string
+	}{
+		{"config", "daily_budget = 2\n", nil, 3, "DAILY BUDGET REACHED"},
+		{"flag", "", []string{"--daily-budget", "2"}, 3, "2 of 2 track requests"},
+		{"flag lowers the config", "daily_budget = 50\n", []string{"--daily-budget", "1"}, 3, "2 of 1 track requests"},
+		{"room left", "daily_budget = 3\n", nil, 1, "no credentials found"},
+		{"flag turns the config off", "daily_budget = 2\n", []string{"--daily-budget", "0"}, 1, "no credentials found"},
+		{"no budget", "", nil, 1, "no credentials found"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			cfgDir := filepath.Join(tmp, ".config", "qobuz-dl")
+			if err := os.MkdirAll(cfgDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(cfgDir, "config.ini"), []byte("[DEFAULT]\ndefault_quality = 6\nflac_md5 = never\n"+c.cfg), 0600)
+			now := time.Now().UTC()
+			body := now.Add(-30*time.Hour).Format(time.RFC3339) + "\t100\t6\n" + // too old to count
+				now.Add(-5*time.Hour).Format(time.RFC3339) + "\t101\t6\n" +
+				now.Add(-time.Hour).Format(time.RFC3339) + "\t102\t6\n"
+			os.WriteFile(filepath.Join(cfgDir, "usage.log"), []byte(body), 0600)
+
+			args := append([]string{"-d", filepath.Join(tmp, "music")}, c.args...)
+			cmd := exec.Command(binaryPath, append(args, "dl", "https://open.qobuz.com/album/x")...)
+			cmd.Env = testEnv(tmp)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			code := 0
+			if exitErr, ok := err.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			}
+			if code != c.code || !strings.Contains(stderr.String(), c.inStderr) {
+				t.Errorf("exit %d, want %d with %q on stderr:\n%s", code, c.code, c.inStderr, stderr.String())
+			}
+			if c.code == 3 && !strings.Contains(stderr.String(), now.Add(19*time.Hour).Local().Format("15:04 on 2 Jan")) &&
+				!strings.Contains(stderr.String(), now.Add(23*time.Hour).Local().Format("15:04 on 2 Jan")) {
+				t.Errorf("the notice does not say when the next request frees up:\n%s", stderr.String())
+			}
+		})
 	}
 }

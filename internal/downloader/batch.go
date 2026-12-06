@@ -18,9 +18,22 @@ const (
 )
 
 // batchResult is one entry's outcome and, unless fetched or notReached, why.
+// The entry a spent daily budget stopped the batch at is notReached with the
+// budget's error: see batchStopped.
 type batchResult struct {
 	outcome batchOutcome
 	err     error
+}
+
+// batchStopped returns the daily budget's error if that is what ended the
+// batch, nil otherwise.
+func batchStopped(results []batchResult) error {
+	for _, r := range results {
+		if r.outcome == notReached && isOverBudget(r.err) {
+			return r.err
+		}
+	}
+	return nil
 }
 
 // downloadTrackBatch downloads n loose tracks into baseDir through the same
@@ -112,6 +125,12 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 				return // stopping is not a failure to report
 			}
 			switch {
+			case isOverBudget(err):
+				// Not a failure of this entry: it was not reached, and the
+				// cause is kept for whoever ends the run.
+				results[i] = batchResult{notReached, err}
+				d.pace.release()
+				return
 			case isBlocked(err):
 				results[i] = batchResult{failed, err}
 				d.pace.release()

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,5 +203,54 @@ func TestCountAndReport(t *testing.T) {
 	Report(&out, nil, now)
 	if !strings.Contains(out.String(), "No track requests recorded yet") {
 		t.Errorf("empty report: %q", out.String())
+	}
+}
+
+// TestCheck: a budget is spent when as many requests as it allows were made
+// in the last Day, and has room again when the oldest of them is a Day old —
+// the time the error names.
+func TestCheck(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	l := at(t, filepath.Join(t.TempDir(), FileName), &now)
+	for i := range 5 { // at 10:00, 10:10, ... 10:40
+		l.Record("1", 27)
+		if i < 4 {
+			now = now.Add(10 * time.Minute)
+		}
+	}
+	if err := l.Check(6); err != nil {
+		t.Errorf("5 used of 6: %v, want room for one more", err)
+	}
+	if err := l.Check(0); err != nil {
+		t.Errorf("no budget: %v", err)
+	}
+	var none *Ledger
+	if err := none.Check(1); err != nil {
+		t.Errorf("no ledger: %v", err)
+	}
+
+	err := l.Check(5)
+	var spent *BudgetError
+	if !errors.As(err, &spent) {
+		t.Fatalf("5 used of 5: %v, want a BudgetError", err)
+	}
+	if want := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC); spent.Used != 5 || spent.Limit != 5 || !spent.Free.Equal(want) {
+		t.Errorf("5 of 5 = %+v, want free at %v: when the first request is a day old", spent, want)
+	}
+	// Over the budget by two, as after a lowered limit: three have to go.
+	if errors.As(l.Check(3), &spent); !spent.Free.Equal(time.Date(2026, 12, 7, 10, 20, 0, 0, time.UTC)) {
+		t.Errorf("5 of 3 frees at %v, want 10:20 the next day: when the third request is a day old", spent.Free)
+	}
+	if strings.Contains(spent.Error(), "\n") || !strings.Contains(spent.Error(), "5 of 3") {
+		t.Errorf("the error must be one line that names the count: %q", spent.Error())
+	}
+
+	now = spent.Free.Add(-time.Second)
+	if l.Check(3) == nil {
+		t.Error("a second before the time named, there is room already")
+	}
+	now = spent.Free
+	if err := l.Check(3); err != nil {
+		t.Errorf("at the time named: %v, want room for one more", err)
 	}
 }

@@ -700,6 +700,45 @@ Worth knowing:
 - It only knows what this program asked on this computer: not the web
   player, the apps, or another machine.
 
+### Daily budget
+
+To cap how many tracks qobuz-dl asks Qobuz for in a day, set a budget in the
+config file:
+
+```
+daily_budget = 200
+```
+
+Once that many track requests were made in the last 24 hours — any 24 hours,
+not the calendar day — the run stops:
+
+- tracks that are already downloading are finished;
+- no other track, album or URL is started;
+- the album it stopped in is neither "Completed" nor "INCOMPLETE": it is
+  simply not finished yet;
+- the last thing printed says how many requests were made and when the next
+  one frees up, and the program exits with status 3 (not 1, so a script can
+  tell "come back later" from a failure).
+
+Run the same command again later and it carries on where it stopped: what is
+already downloaded costs no request (an album that was left half done costs
+one, to name its folder again).
+
+A run that starts with the budget already spent stops before logging in.
+
+`--daily-budget N` sets it for one run, and `--daily-budget 0` turns off the
+one in the config file. `./qobuz-dl usage` shows where the budget stands.
+
+The count can end a few requests over the budget: it is checked before each
+track, not inside one, so a track that falls back to a lower quality is
+still finished. Two runs at the same time each count only their own
+requests after they start.
+
+Which number? Nobody outside Qobuz knows what is safe. 200 is about the
+most a person who listens all day and skips a lot would reach, and 10 to 15
+albums. If you know roughly how much you downloaded before an account was
+blocked, stay well under that.
+
 ---
 
 ## All options
@@ -720,6 +759,7 @@ They can go before the command, after it or after its arguments (see
 | `--no-fallback` | Skip albums rather than downloading a lower quality |
 | `--workers N` | How many tracks to download at once (default 3) |
 | `--delay N` | Wait about N seconds between one track and the next, and download one track at a time (see [Delay between tracks](#delay-between-tracks)) |
+| `--daily-budget N` | Stop once N tracks were asked of Qobuz in the last 24 hours, and exit with status 3 (see [Daily budget](#daily-budget)) |
 | `--tui` | Full-screen download view for `dl`/`lucky`/`csv` (see also the `tui` command) |
 | `--no-db` | Re-download even things you already have |
 | `--flac-md5 <auto\|always\|never>` | Fill in the MD5 signature of FLAC files using the `flac` program (see [MD5 signature of FLAC files](#md5-signature-of-flac-files)) |

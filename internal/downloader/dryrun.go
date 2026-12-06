@@ -141,14 +141,14 @@ func (d *Downloader) planWrite(dest string, replace bool) {
 
 // planAlbumTracks is the dry run of collectTrackJobs + runTrackJobs: the same
 // skip check and the same link per track, in album order.
-func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, genres []string, trackFmt string, asked urlAnswers) {
+func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}, albumDir string, discDigits int, albumMeta map[string]interface{}, genres []string, trackFmt string, asked urlAnswers) error {
 	for _, t := range rawItems {
 		track, ok := t.(map[string]interface{})
 		if !ok {
 			continue
 		}
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		trackID := idStr(track["id"])
 		trackDir := discDir(albumDir, track, discDigits)
@@ -164,13 +164,17 @@ func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}
 
 		// Nothing is downloaded, but every link is asked for: a dry run
 		// keeps the pause between tracks.
-		if d.pace.pause(ctx, "") != nil {
-			return
+		if err := d.pace.pause(ctx, ""); err != nil {
+			return err
 		}
 		info, err := asked.fileURL(ctx, d, trackID)
 		d.pace.mark()
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
+		}
+		// The plan ends here, as the run would.
+		if stopsRun(err) {
+			return err
 		}
 		if err != nil {
 			d.planUnavailable(track, err)
@@ -181,6 +185,7 @@ func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}
 		}
 		d.planTrack(trackDir, info, track, albumMeta, genres, false, trackFmt)
 	}
+	return nil
 }
 
 // planUnavailable reports a track the real run would skip with err.

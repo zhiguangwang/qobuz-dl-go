@@ -14,6 +14,7 @@ import (
 	"github.com/vbauerster/mpb/v8"
 
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ledger"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ui"
 )
 
@@ -68,7 +69,7 @@ func (d *Downloader) prepareTrack(ctx context.Context, trackID, baseDir string, 
 	// comes after the link; see the alreadyHave call below.
 	trackURL, err := d.fileURL(ctx, trackID)
 	if err != nil {
-		if d.Opts.DryRun {
+		if d.Opts.DryRun && !stopsRun(err) {
 			d.plan.count(func(p *dryPlan) *int { return &p.unavailable })
 		}
 		return nil, fmt.Errorf("get track URL: %w", err)
@@ -534,7 +535,13 @@ func syncFile(path string) error {
 // error: it answers 200 with a 30-second preview, a zero sampling rate or no
 // URL. Those used to skip the track silently without trying the quality below,
 // so a track that failed at 7 downloaded fine at 6 (issue #12).
+//
+// It is the first link of a track, and so where the daily budget is checked:
+// see checkBudget.
 func (d *Downloader) fileURL(ctx context.Context, trackID string) (map[string]interface{}, error) {
+	if err := d.checkBudget(); err != nil {
+		return nil, err
+	}
 	info, err := d.Client.GetTrackURL(ctx, trackID, d.Opts.Quality, "")
 	if err == nil {
 		err = unservable(info)
@@ -574,6 +581,37 @@ func (d *Downloader) fileURLBelow(ctx context.Context, trackID string, ceiling i
 		}
 	}
 	return nil, 0, errors.New("no lower quality is available")
+}
+
+// checkBudget returns a *ledger.BudgetError when the daily budget of track
+// requests (Options.Budget) is spent, nil otherwise and when there is none.
+//
+// It is asked once per track, before its first link (fileURL), and never
+// inside one: a quality fallback or a renewed link goes out whatever the
+// count says, so a track that was started is finished, and the count can end
+// a few requests over. A track that needs no link — one the DB finds on disk
+// — is not held back by a spent budget.
+//
+// The error stops the run like a blocked account does (stopsRun): what is
+// downloading finishes, nothing else is started, and nothing counts as failed.
+func (d *Downloader) checkBudget() error {
+	if d.Opts.Budget == nil {
+		return nil
+	}
+	return d.Opts.Budget()
+}
+
+// isOverBudget reports whether err is the daily budget being spent.
+func isOverBudget(err error) bool {
+	var spent *ledger.BudgetError
+	return errors.As(err, &spent)
+}
+
+// stopsRun reports whether err ends the run and not just its track: Qobuz
+// refuses the account, or the daily budget is spent. Every loop that carries
+// on past a failure stops there.
+func stopsRun(err error) bool {
+	return isBlocked(err) || isOverBudget(err)
 }
 
 // isBlocked reports whether err is Qobuz refusing the account. Nothing after

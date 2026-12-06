@@ -82,6 +82,11 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 
 	// The format the album is delivered in: remembered, or from a link.
 	fileFormat, bitDepth, samplingRate, asked := d.albumFormat(ctx, meta, albumID, baseDir)
+	// Before a folder is named after a format nobody was told: the run is
+	// over, and the album is not one whose format could not be resolved.
+	if err := asked.stopped(); err != nil {
+		return err
+	}
 	// Asked for, not delivered: an album can open with a track that only
 	// exists as MP3 and go on in FLAC, and those tracks hold the genres.
 	var genres []string
@@ -128,8 +133,7 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	isMP3 := d.Opts.Quality == 5
 
 	if d.Opts.DryRun {
-		d.planAlbumTracks(ctx, rawItems, albumDir, digits, meta, genres, trackFmt, asked)
-		return nil
+		return d.planAlbumTracks(ctx, rawItems, albumDir, digits, meta, genres, trackFmt, asked)
 	}
 
 	p := d.newProgress(ctx)
@@ -151,10 +155,10 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// A blocked account is not an album missing some tracks: the cause goes
-	// back alone, and the caller stops.
+	// A blocked account or a spent budget is not an album missing some
+	// tracks: the cause goes back alone, and the caller stops.
 	for _, f := range failures {
-		if isBlocked(f.err) {
+		if stopsRun(f.err) {
 			return f.err
 		}
 	}
@@ -619,10 +623,16 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 				err = fmt.Errorf("cannot create directory %q: %w", j.trackDir, derr)
 			}
 		}
-		if isBlocked(err) {
+		if stopsRun(err) {
 			// The rest would get the same answer: one line says it, and
 			// every bar still has to be dropped or p.Wait never returns.
-			d.skipTrack(j, err)
+			// A spent budget is not this track's failure: its line is the
+			// run's, printed by whoever ends it.
+			if isBlocked(err) {
+				d.skipTrack(j, err)
+			} else {
+				d.dropTrack(j, err)
+			}
 			outcome[i] = err
 			for _, rest := range jobs[i+1:] {
 				d.dropTrack(rest, err)
@@ -712,6 +722,9 @@ func (d *Downloader) resolveFormat(ctx context.Context, albumMeta map[string]int
 		// response says nothing about the format the album is served in.
 		info, err := d.fileURL(ctx, trackID)
 		asked[trackID] = urlAnswer{info, err}
+		if stopsRun(err) {
+			break // the next track would be told the same: see urlAnswers.stopped
+		}
 		if err != nil {
 			continue
 		}
@@ -744,6 +757,17 @@ type urlAnswers map[string]urlAnswer
 // fileURL returns the answer already held for trackID, and asks d for it
 // otherwise. Each answer is handed out once: a link kept for later only
 // grows older.
+// stopped returns the answer that ends the run, if resolveFormat was given
+// one: the account is blocked, or the daily budget is spent.
+func (a urlAnswers) stopped() error {
+	for _, ans := range a {
+		if stopsRun(ans.err) {
+			return ans.err
+		}
+	}
+	return nil
+}
+
 func (a urlAnswers) fileURL(ctx context.Context, d *Downloader, trackID string) (map[string]interface{}, error) {
 	if ans, ok := a[trackID]; ok {
 		delete(a, trackID)

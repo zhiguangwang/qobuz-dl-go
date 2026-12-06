@@ -93,6 +93,9 @@ Options:
                      drawn between half of N and one and a half times N), and download
                      one track at a time whatever --workers says. Overrides 'delay' in
                      config.ini; 0 is no wait, the default
+  --daily-budget N   Stop the run once N tracks were asked of Qobuz in the last 24 hours
+                     (see the usage command), with exit status 3; run it again later to
+                     go on. Overrides 'daily_budget' in config.ini; 0 is no limit, the default
   --tui              Full-screen download UI (dl/lucky/csv)
   --no-folder        meta: write album.json into -d itself, an existing folder, instead
                      of a folder named after the album (one album URL)
@@ -183,7 +186,7 @@ func main() {
 	case "fun":
 		dl := mustDownloader(ctx, flags)
 		dl.Interactive(ctx)
-		endRun(dl)
+		endRun(dl, nil)
 	case "tui":
 		runTUI(ctx, flags)
 	case "dl":
@@ -304,6 +307,7 @@ func mustDownloader(ctx context.Context, f *cliFlags) *downloader.Downloader {
 	if errors.As(err, &blocked) {
 		fatalBlocked()
 	}
+	exitIfOverBudget(err)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -323,9 +327,35 @@ func exitIfBlocked(c *api.Client) {
 // endRun is what every command that downloads does once its downloads are
 // over, and the bars or the screen with them: it says what could not be
 // said in between, and ends the program if the run was stopped.
-func endRun(dl *downloader.Downloader) {
+//
+// err is what the run returned: a spent daily budget is read off it, since
+// nothing else remembers one.
+func endRun(dl *downloader.Downloader, err error) {
 	warnLedger()
 	exitIfBlocked(dl.Client)
+	exitIfOverBudget(err)
+}
+
+// exitBudget is the exit status of a run the daily budget stopped: not 1,
+// so that a script can tell "come back later" from a failure (asked for by
+// the user, 2026-12-06).
+const exitBudget = 3
+
+// exitIfOverBudget ends the program with the budget notice and exitBudget
+// if err holds a spent daily budget. Like the blocked-account notice it is
+// the last thing on the terminal.
+func exitIfOverBudget(err error) {
+	var spent *ledger.BudgetError
+	if !errors.As(err, &spent) {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "\n\033[1;33m■  DAILY BUDGET REACHED\033[0m\n"+
+		"\033[33m   %d of %d track requests were made in the last 24 hours, and the run stopped there.\n"+
+		"   The next one frees up at %s.\n"+
+		"   Run the same command again then: what is already downloaded is not asked for again.\n"+
+		"   The limit is 'daily_budget' in config.ini, or --daily-budget; 'qobuz-dl usage' shows the count.\033[0m\n",
+		spent.Used, spent.Limit, spent.Free.Local().Format("15:04 on 2 Jan"))
+	os.Exit(exitBudget)
 }
 
 // usageLedger is the ledger of this run's track requests, opened by
@@ -344,7 +374,8 @@ func warnLedger() {
 }
 
 // runUsage prints how many track/getFileUrl requests the ledger holds for
-// the last hour, day, week and month. It reads a file: no login, no config.
+// the last hour, day, week and month, and where the daily budget stands. It
+// only reads: no login, and no config is made if there is none.
 func runUsage() {
 	path := ledgerPath()
 	entries, err := ledger.Read(path)
@@ -353,6 +384,22 @@ func runUsage() {
 	}
 	fmt.Printf("Track requests (track/getFileUrl) recorded in %s\n\n", path)
 	ledger.Report(os.Stdout, entries, time.Now())
+
+	// The budget of config.ini, if there is a config and it sets one.
+	cfg, err := config.Load()
+	if err != nil || cfg.DailyBudget <= 0 {
+		fmt.Println("\nNo daily budget is set ('daily_budget' in config.ini).")
+		return
+	}
+	l, err := ledger.Open(path)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	fmt.Printf("\nDaily budget: %d of %d used in the last 24 hours.\n", l.Used(), cfg.DailyBudget)
+	var spent *ledger.BudgetError
+	if errors.As(l.Check(cfg.DailyBudget), &spent) {
+		fmt.Printf("It is spent: the next request frees up at %s.\n", spent.Free.Local().Format("15:04 on 2 Jan"))
+	}
 }
 
 // fatalBlocked prints the blocked-account notice and exits 1. It is the last
@@ -415,7 +462,7 @@ func runUnderScreen(ctx context.Context, show func() error, quit func(), fn func
 // reported once the screen is down.
 func runDownloads(ctx context.Context, dl *downloader.Downloader, f *cliFlags, urls []string) {
 	err := runDisplay(ctx, dl, f, func(ctx context.Context) error { return dl.DownloadURLs(ctx, urls) })
-	endRun(dl)
+	endRun(dl, err)
 	if err != nil && f.TUI {
 		fmt.Fprintf(os.Stderr, "\033[31m%v\033[0m\n", err)
 	}
@@ -466,7 +513,7 @@ func runCSV(ctx context.Context, args []string, f *cliFlags, failedCSV string) {
 		failed, err = dl.DownloadCSV(ctx, args[0], failedCSV)
 		return err
 	})
-	endRun(dl)
+	endRun(dl, err)
 	if err != nil {
 		fatalf("csv: %v", err)
 	}

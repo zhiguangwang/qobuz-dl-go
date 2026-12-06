@@ -23,6 +23,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl --delay 5 dl <URL>          # one track at a time, 2.5 to 7.5 s between tracks
 ./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
 ./qobuz-dl usage                       # track requests of the last hour, day, week, month
+./qobuz-dl --daily-budget 200 dl <URL> # stop after 200 track requests in 24 hours (exit 3)
 ./qobuz-dl fun                         # interactive REPL
 ./qobuz-dl tui                         # the whole program in full screen
 ./qobuz-dl lyrics [path]               # .lrc files for an existing library
@@ -759,14 +760,60 @@ track's length says nothing (pointed out by the user), and the ledger does not h
   the download directory's.
 - **A failure to write does not stop a download**: `Ledger.Err` keeps the first one and
   `endRun` says so once the bars are down (`warnLedger`). Nothing may be printed before.
-- `qobuz-dl usage` reads the file and nothing else: no config, no login. `--purge`
-  leaves it.
+- `qobuz-dl usage` only reads: the ledger, and `config.ini` for the daily budget if
+  there is one. No login, and no config is made. `--purge` leaves the ledger.
 - Never pruned: about 25 bytes a request. Two runs at once append whole lines
   (`O_APPEND`); each counts the other's requests only as of its own start.
 - Tests: `TestLedger`, `TestReadSkipsWhatItCannotRead`, `TestRecordFailureIsKept`,
   `TestRecordFromSeveralGoroutines`, `TestCountAndReport`, `TestOnFileURL`,
   `TestIntegration_EveryLinkIsToldToTheClientHook`, `TestUsageCommand`. **Not covered**:
   that `initDownloader` sets the hook (it logs in to the real API), and `warnLedger`.
+
+### Daily budget (`--daily-budget N`, `daily_budget` in `config.ini`)
+
+Asked for by the user, 2026-12-06: stop a run once N `track/getFileUrl` requests were
+made in the last 24 hours, counted from the ledger. Off by default: **no number is known
+to be safe**, and 200 is only what was suggested to the user (a heavy listener's day).
+There is **no hourly budget** on purpose: `--delay` already bounds the rate, and the
+count that matters is guessed to be the day's and the week's.
+
+- **A rolling 24 hours** (`ledger.Day`), not the calendar day, which allows two budgets
+  either side of midnight. `Ledger.Check` returns a `*ledger.BudgetError` with the count
+  and **when room for one more comes**: when the `used-limit+1`th oldest is a day old.
+- **Checked once per track, before its first link**: `checkBudget`, at the top of
+  `fileURL`. `fileURL` is the first link of a track in every flow (the album's format
+  probe, `resolveLinks`, the dry run's loop, `prepareTrack`); `fileURLAt` and
+  `fileURLBelow` — a renewed link, a fallback — are not checked, so **a track that was
+  started is finished** and the count can end a few over. A track that needs no link
+  (see "What is on disk costs no link") is not held back by a spent budget.
+- **It stops the run, it does not wait**: the wait could be most of a day.
+- **The error travels like `BlockedError`**, and `stopsRun(err)` is what the loops that
+  carry on past a failure ask (`isBlocked || isOverBudget`). What differs:
+  - **nothing is a failure.** `resolveLinks` drops the bars without a line; a batch
+    marks the entry `notReached` and keeps the error there (`batchStopped`), so a csv
+    does not list it in its report; `downloadAlbum` returns the error alone, with
+    neither "Completed" nor "INCOMPLETE"; the dry run does not count it as unavailable.
+  - `downloadURLs` prints it once, in yellow, as `Stopped:`, not as `Error:`.
+  - **Nothing remembers it but the error** (the client latches a block; nothing latches
+    a budget, which can free up while the `tui` command is open). So `endRun` takes the
+    run's error: `exitIfOverBudget` prints the notice last and exits **3** (decided by
+    the user: a script must tell "come back later" from a failure).
+- **`downloadAlbum` returns before naming a folder** when the format probe was stopped
+  (`urlAnswers.stopped`): the format would be "Unknown" and the folder named after
+  nothing. That holds for a blocked account too, which used to get that far.
+- **Every stop gives back its turn** (`pace.release`): with a delay set, the next album
+  would wait for ever for a track that never started.
+- **Before login**: `initDownloader` checks first and returns the error, since logging
+  in costs a request (the secret check). **Not for the `tui` command** (`cliFlags.Shell`):
+  it would open with no session and the advice to log in. There the error is the
+  footer's line when a download is tried.
+- The pause of `--delay` before the track that is stopped is still waited out: the
+  check sits after it. Not fixed.
+- Tests: `TestCheck`, `TestIntegration_DailyBudget` (every flow, the resumed run, the
+  turn given back), `TestStopsRun`, `TestDailyBudgetStopsBeforeLogin` (flag, config,
+  status 3), `TestUsageCommand`. **Not covered**: the notice after a run that stopped
+  midway and the `Daily budget:` line (both need a login), the `tui` command, `fun`.
+  **Not measured**: any of it against Qobuz.
 
 ### Delay between tracks (`--delay N`, `delay` in `config.ini`)
 
