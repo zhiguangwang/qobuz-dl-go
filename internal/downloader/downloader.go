@@ -184,7 +184,7 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 		mpb.PrependDecorators(d.frames.mark(p), decor.Name(barLabel(trackNum, title))),
 		mpb.AppendDecorators(
 			decor.Counters(decor.SizeB1024(0), " % .1f / % .1f "),
-			decor.EwmaSpeed(decor.SizeB1024(0), "% .1f MiB/s", 30),
+			decor.EwmaSpeed(decor.SizeB1024(0), "% .1f", 30),
 			decor.OnComplete(decor.Name(""), " \033[32m✓\033[0m"),
 		),
 	)
