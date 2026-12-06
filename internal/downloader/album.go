@@ -57,6 +57,14 @@ func (e *incompleteError) Error() string {
 }
 
 func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string) error {
+	// An album that ends without a download — skipped, metadata only, every
+	// track on disk — still asked for album/get, and the next one waits for
+	// that. After a track it changes nothing: the pause is already running.
+	if err := d.pace.pause(ctx); err != nil {
+		return err
+	}
+	defer d.pace.mark()
+
 	meta, body, err := d.Client.GetAlbum(ctx, albumID)
 	if err != nil {
 		return fmt.Errorf("album metadata %s: %w", albumID, err)
@@ -499,6 +507,7 @@ func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map
 		wg.Go(func() {
 			for j := range ready {
 				outcome[j.slot] = d.downloadJob(ctx, j, meta, genres, art, trackFmt)
+				d.pace.finish()
 			}
 		})
 	}
@@ -522,8 +531,14 @@ func (d *Downloader) runTrackJobs(ctx context.Context, jobs []trackJob, meta map
 func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked urlAnswers, ready chan<- readyJob, outcome []error) {
 	defer close(ready)
 	for i, j := range jobs {
+		// With a delay set, this is where the track before has to be over
+		// and the pause after it spent: the link is asked for after both.
+		if d.pace.start(ctx) != nil {
+			return
+		}
 		info, err := asked.fileURL(ctx, d, j.trackID)
 		if ctx.Err() != nil {
+			d.pace.release()
 			return // stopping is not a failure to report
 		}
 		if err == nil {
@@ -539,16 +554,19 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 			for _, rest := range jobs[i+1:] {
 				d.dropTrack(rest, err)
 			}
+			d.pace.release()
 			return
 		}
 		if err != nil {
 			d.skipTrack(j, err)
 			outcome[i] = err
+			d.pace.finish()
 			continue
 		}
 		select {
-		case ready <- readyJob{j, info, i}:
+		case ready <- readyJob{j, info, i}: // the worker finishes it
 		case <-ctx.Done():
+			d.pace.release()
 			return
 		}
 	}

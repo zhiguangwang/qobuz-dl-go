@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
@@ -56,6 +57,7 @@ type cliFlags struct {
 	NoCover      bool
 	NoDB         bool
 	Workers      int
+	Delay        int // seconds; -1 when the flag was not given
 	FolderFormat string
 	TrackFormat  string
 	SmartDiscog  bool
@@ -78,6 +80,7 @@ func registerDownloadFlags(fs *flag.FlagSet) *cliFlags {
 	fs.BoolVar(&f.NoCover, "no-cover", false, "")
 	fs.BoolVar(&f.NoDB, "no-db", false, "")
 	fs.IntVar(&f.Workers, "workers", 0, "")
+	fs.IntVar(&f.Delay, "delay", -1, "")
 	fs.StringVar(&f.FolderFormat, "folder-format", "", "")
 	fs.StringVar(&f.TrackFormat, "track-format", "", "")
 	fs.BoolVar(&f.SmartDiscog, "smart-discog", false, "")
@@ -137,6 +140,12 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 	if workers == 0 {
 		workers = cfg.Workers
 	}
+	// The flag wins also when it is 0: that is how one run goes without the
+	// pause config.ini sets.
+	delay := f.Delay
+	if delay < 0 {
+		delay = max(0, cfg.Delay)
+	}
 
 	// Checked before any network call: an unknown id used to reach the API as
 	// is, after printing an empty "Set max quality:" line, and came back as an
@@ -177,6 +186,10 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 	}
 
 	fmt.Printf("\033[33mSet max quality: %s\033[0m\n", downloader.Qualities[quality])
+	if delay > 0 {
+		fmt.Printf("\033[33mDelay: one track at a time, %s to %s between tracks\033[0m\n",
+			time.Duration(delay)*time.Second/2, time.Duration(delay)*time.Second*3/2)
+	}
 
 	opts := downloader.Options{
 		Directory:       dir,
@@ -193,6 +206,7 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		NoDB:            f.NoDB || cfg.NoDatabase,
 		DBPath:          cfg.DBPath,
 		Workers:         workers,
+		Delay:           time.Duration(delay) * time.Second,
 		DryRun:          f.DryRun,
 		MetaOnly:        f.MetaOnly,
 		NoFolder:        f.NoFolder,

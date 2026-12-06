@@ -84,6 +84,10 @@ Options:
   --no-cover         Skip cover art download
   --no-db            Bypass downloads database
   --workers N        Concurrent track downloads per album (overrides 'workers' in config.ini; default 3)
+  --delay N          Wait about N seconds between one track and the next (each wait is
+                     drawn between half of N and one and a half times N), and download
+                     one track at a time whatever --workers says. Overrides 'delay' in
+                     config.ini; 0 is no wait, the default
   --tui              Full-screen download UI (dl/lucky/csv)
   --no-folder        meta: write album.json into -d itself, an existing folder, instead
                      of a folder named after the album (one album URL)

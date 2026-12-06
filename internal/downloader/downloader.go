@@ -56,6 +56,10 @@ type Options struct {
 	NoDB            bool
 	DBPath          string
 	Workers         int // concurrent track downloads per album (0 = default 3)
+	// Delay is the pause between one track and the next, give or take half
+	// of it. Set, the tracks also go one at a time whatever Workers says.
+	// Zero is no pause. See pacer.
+	Delay time.Duration
 	// DryRun looks everything up and prints what would be written, without
 	// downloading audio or extras and without touching the disk. See dryrun.go.
 	DryRun bool
@@ -106,6 +110,7 @@ type Downloader struct {
 
 	genres genreCache // genre names looked up so far, see resolveGenres
 	art    artCache   // the last cover fetched to embed, see fetchEmbedArt
+	pace   *pacer     // the pause between tracks, nil without Options.Delay
 }
 
 // SetUI routes progress to the bubbletea program p instead of mpb. It must be
@@ -216,6 +221,10 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 	if opts.Workers <= 0 {
 		opts.Workers = 3
 	}
+	// A pause between tracks means nothing if three of them overlap.
+	if opts.Delay > 0 {
+		opts.Workers = 1
+	}
 	if err := validateFormats(opts.FolderFormat, opts.TrackFormat); err != nil {
 		return nil, err
 	}
@@ -230,6 +239,7 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 		Opts:       opts,
 		httpClient: newDownloadClient(opts.Workers),
 		retryDelay: time.Second,
+		pace:       newPacer(opts.Delay),
 	}
 	if !opts.NoDB && opts.DBPath != "" {
 		db, err := openDB(opts.DBPath)

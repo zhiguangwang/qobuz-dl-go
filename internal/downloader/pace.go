@@ -1,0 +1,125 @@
+package downloader
+
+import (
+	"context"
+	"math/rand/v2"
+	"sync"
+	"time"
+)
+
+// pacer spaces a run out (Options.Delay): one track at a time, and a pause
+// between one track and the next. It is nil when no delay is set, and every
+// method of a nil pacer does nothing, so the callers do not ask.
+//
+// The pause is counted from the end of a track to the first request of the
+// next one, so the next link is asked for after the wait and used at once.
+// What goes on inside one track — a quality fallback, a renewed link, a
+// retry — is not paused.
+//
+// Its length is drawn anew each time, between half the delay and one and a
+// half times it: the average is the delay asked for, and no two requests
+// are a fixed interval apart.
+type pacer struct {
+	delay time.Duration
+	slot  chan struct{} // held by the track in flight
+
+	mu   sync.Mutex
+	next time.Time // nothing new is asked of Qobuz before it
+
+	// Replaced by tests: the wait itself, and how long it is.
+	sleep  func(ctx context.Context, d time.Duration) error
+	jitter func(delay time.Duration) time.Duration
+}
+
+func newPacer(delay time.Duration) *pacer {
+	if delay <= 0 {
+		return nil
+	}
+	return &pacer{
+		delay:  delay,
+		slot:   make(chan struct{}, 1),
+		sleep:  sleepCtx,
+		jitter: jitterDelay,
+	}
+}
+
+// jitterDelay returns a duration between delay/2 and 3·delay/2.
+func jitterDelay(delay time.Duration) time.Duration {
+	return delay/2 + rand.N(delay)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// pause waits out what is left of the pause after the last mark. It is the
+// whole of the pacing where things already go one at a time: between
+// albums, and between the tracks of a dry run.
+func (p *pacer) pause(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	wait := time.Until(p.next)
+	p.next = time.Time{} // spent: it is waited out once, here
+	p.mu.Unlock()
+	if wait <= 0 {
+		return ctx.Err()
+	}
+	return p.sleep(ctx, wait)
+}
+
+// mark starts a pause: something was just asked of Qobuz, or a download
+// just ended. A second mark replaces the first, it does not add to it.
+func (p *pacer) mark() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.next = time.Now().Add(p.jitter(p.delay))
+	p.mu.Unlock()
+}
+
+// start is called by a pipeline's resolver before a track's first request.
+// It waits for the track before it to be done with, then for the pause. On
+// an error the slot is not held. Every start that succeeds is paired with
+// one finish or one release, or the next track waits for ever.
+func (p *pacer) start(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
+	select {
+	case p.slot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := p.pause(ctx); err != nil {
+		<-p.slot
+		return err
+	}
+	return nil
+}
+
+// finish ends a track that asked something of Qobuz: the pause starts.
+func (p *pacer) finish() {
+	if p == nil {
+		return
+	}
+	p.mark()
+	<-p.slot
+}
+
+// release ends a track that asked nothing of Qobuz: no pause is owed.
+func (p *pacer) release() {
+	if p == nil {
+		return
+	}
+	<-p.slot
+}

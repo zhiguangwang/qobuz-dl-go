@@ -63,16 +63,25 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 			if ctx.Err() != nil {
 				return
 			}
+			// With a delay set: the entry before is over, and so is the
+			// pause after it. The worker finishes an entry handed to it;
+			// one that ends here is finished here.
+			if d.pace.start(ctx) != nil {
+				return
+			}
 			id, err := idAt(ctx, i)
 			if ctx.Err() != nil {
+				d.pace.release()
 				return
 			}
 			if err == nil && id == "" {
 				results[i] = batchResult{outcome: notFound}
+				d.pace.finish()
 				continue
 			}
 			if err != nil {
 				results[i] = batchResult{lookupError, err}
+				d.pace.finish()
 				if isBlocked(err) {
 					return // the entries left stay notReached
 				}
@@ -81,27 +90,34 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 			if j, seen := first[id]; seen {
 				repeats[i] = j
 				fmt.Fprintf(d.termOut(), "\033[90mTrack %s is listed more than once, fetching it once\033[0m\n", id)
+				d.pace.release() // nothing was asked for it: no pause
 				continue
 			}
 			first[id] = i
 			t, err := d.prepareTrack(ctx, id, baseDir, i+1)
 			if ctx.Err() != nil {
+				d.pace.release()
 				return // stopping is not a failure to report
 			}
 			switch {
 			case isBlocked(err):
 				results[i] = batchResult{failed, err}
+				d.pace.release()
 				return // the entries left stay notReached
 			case err != nil:
 				results[i] = batchResult{failed, err}
+				d.pace.finish()
 				continue
 			case t == nil:
+				// Already downloaded, or a dry run: its link was asked for.
 				results[i] = batchResult{outcome: fetched}
+				d.pace.finish()
 				continue
 			}
 			select {
 			case ready <- readyTrack{i, t}:
 			case <-ctx.Done():
+				d.pace.release()
 				return
 			}
 		}
@@ -112,6 +128,7 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 		wg.Go(func() {
 			for r := range ready {
 				if ctx.Err() != nil {
+					d.pace.release()
 					continue
 				}
 				switch err := d.fetchTrack(ctx, r.t, p); {
@@ -122,6 +139,7 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 				default:
 					results[r.i] = batchResult{outcome: fetched}
 				}
+				d.pace.finish()
 			}
 		})
 	}

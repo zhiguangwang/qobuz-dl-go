@@ -261,6 +261,9 @@ Don't have a URL? Search from the terminal instead:
 # Faster: 6 tracks downloading at the same time instead of 3
 ./qobuz-dl --workers 6 dl https://www.qobuz.com/album/...
 
+# Slower on purpose: one track at a time, with a pause of 2.5 to 7.5 seconds between tracks
+./qobuz-dl --delay 5 dl https://www.qobuz.com/interpreter/...
+
 # Full-screen view with per-track bars, speed and ETA (works with dl, lucky, csv)
 ./qobuz-dl --tui dl https://www.qobuz.com/album/...
 
@@ -633,6 +636,28 @@ flac_md5 = auto
 Windows. A track `flac` cannot decode is downloaded once more and, if it
 still cannot, is not kept.
 
+### Delay between tracks
+
+By default qobuz-dl downloads three tracks at once, as fast as it can. If you
+would rather ask less of Qobuz per minute — for a whole discography, say —
+set a delay:
+
+```
+delay = 5
+```
+
+With a delay of N seconds, tracks are downloaded one at a time, and after each
+one qobuz-dl waits before asking Qobuz for the next. Each wait is picked at
+random between half of N and one and a half times N (2.5 to 7.5 seconds for
+`delay = 5`), so it averages N. `workers` is ignored while a delay is set.
+
+`--delay N` sets it for one run, and `--delay 0` turns off the one in the
+config file. `--dry-run` keeps the waits too: it downloads nothing, but it
+asks Qobuz about every track.
+
+This lowers how fast a run goes. Nobody outside Qobuz knows what makes it
+block an account, so it is a precaution, not a guarantee.
+
 ---
 
 ## All options
@@ -652,6 +677,7 @@ They can go before the command, after it or after its arguments (see
 | `--no-m3u` | Don't create `.m3u` playlist files |
 | `--no-fallback` | Skip albums rather than downloading a lower quality |
 | `--workers N` | How many tracks to download at once (default 3) |
+| `--delay N` | Wait about N seconds between one track and the next, and download one track at a time (see [Delay between tracks](#delay-between-tracks)) |
 | `--tui` | Full-screen download view for `dl`/`lucky`/`csv` (see also the `tui` command) |
 | `--no-db` | Re-download even things you already have |
 | `--flac-md5 <auto\|always\|never>` | Fill in the MD5 signature of FLAC files using the `flac` program (see [MD5 signature of FLAC files](#md5-signature-of-flac-files)) |

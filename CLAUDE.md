@@ -20,6 +20,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl lucky -q 6 "Radiohead"      # search and download the first result
 ./qobuz-dl --dry-run dl <URL>          # print what would be written, download nothing
 ./qobuz-dl --flac-md5 always dl <URL>  # refuse to run unless flac can sign the files
+./qobuz-dl --delay 5 dl <URL>          # one track at a time, 2.5 to 7.5 s between tracks
 ./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
 ./qobuz-dl fun                         # interactive REPL
 ./qobuz-dl tui                         # the whole program in full screen
@@ -46,6 +47,7 @@ internal/downloader/
   batch.go           downloadTrackBatch: playlist and CSV through the same pipeline
   track.go           one track: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
   transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
+  pace.go            pacer: --delay, one track at a time with a jittered pause between
   flaccheck.go       verifyFLAC: frame CRCs, frame numbering and sample count of a download
   flacmd5.go         signFLAC: STREAMINFO's MD5 signature, computed by the flac program
   metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
@@ -668,6 +670,42 @@ it stays until the user deletes it. No sweep, for the reason under "Download dir
 a warning: `tagAndRename` returns the `Rename` error, or it would be in the DB without being
 on disk. **`downloadExtra` writes to `.tmp` and renames**: an existing `cover.jpg` is not
 requested again, so an error page or a cut-off download would stay forever.
+
+### Delay between tracks (`--delay N`, `delay` in `config.ini`)
+
+Asked for by the user, 2026-12-06, after their account was blocked: lower the rate at
+which a run asks Qobuz for tracks. **Nobody outside Qobuz knows what triggers a block**;
+the guess is the number of `track/getFileUrl` calls over hours and days, and nothing
+here was measured against it. It is off by default.
+
+- **End to start, not start to start**: a track ends, the pause runs, and only then is
+  the next track's link asked for. So the tracks go **one at a time** — `New` sets
+  `Workers` to 1 whatever was asked — and a link is used the moment it is granted. One
+  audio download at a time, each after its own link, is what a player does.
+- **Each pause is drawn between N/2 and 3N/2** (`jitterDelay`): the average is N, and
+  no two requests are a fixed interval apart. The jitter is cheap; the rate is the point.
+- `pacer` (`pace.go`) is nil without a delay and every method of a nil pacer does
+  nothing. A pipeline's resolver calls `start` before a track's first request (it waits
+  for the slot the track before holds, then for the pause); the worker calls `finish`.
+  **Every `start` is paired with one `finish` or one `release`**, on every path out of
+  the resolver, or the next album waits for ever. `release` is for a track that asked
+  nothing of Qobuz (a repeated playlist entry): no pause is owed.
+- **Inside one track nothing is paused**: a quality fallback, a renewed link, a retry.
+- **A track that asks for its link and downloads nothing still owes the pause**: one
+  already on disk, one Qobuz does not serve, every track of a dry run. The request is
+  what is being spaced out, not the bytes.
+- **Between albums too**: `downloadAlbum` pauses before `album/get` and marks on the way
+  out, so an artist whose albums are all skipped does not send one `album/get` after
+  another. After a track that mark changes nothing: a second `mark` replaces the first.
+- The flag is `-1` when not given: `--delay 0` turns off a `delay` set in `config.ini`.
+- Nothing is shown during a pause; the run says once, before it starts, what it will do.
+- **Not covered by the pause**: the pages of an artist, label or playlist, the searches
+  of `lucky` and `fun`, login. A csv's search goes out after its entry's `start`, so it
+  is spaced like the rest.
+- Tests: `TestIntegration_DelayBetweenTracks` asserts the order of requests and pauses
+  for each flow, with the pacer's `sleep` replaced so it does not wait;
+  `TestIntegration_DelayStopsOnCancel`, `TestJitterDelay`. The flag and the config key
+  are not covered, nor a real wait.
 
 ### Authentication and config
 
