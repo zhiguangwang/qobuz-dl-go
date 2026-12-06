@@ -111,6 +111,7 @@ type Downloader struct {
 	genres genreCache // genre names looked up so far, see resolveGenres
 	art    artCache   // the last cover fetched to embed, see fetchEmbedArt
 	pace   *pacer     // the pause between tracks, nil without Options.Delay
+	frames frameSync  // keeps the mpb bars from flashing
 }
 
 // SetUI routes progress to the bubbletea program p instead of mpb. It must be
@@ -142,7 +143,10 @@ func (d *Downloader) termOut() io.Writer {
 // withBars marks p as the active container and returns the cleanup to defer.
 func (d *Downloader) withBars(p *mpb.Progress) func() {
 	d.bars.Store(p)
-	return func() { d.bars.Store((*mpb.Progress)(nil)) }
+	return func() {
+		d.bars.Store((*mpb.Progress)(nil))
+		d.frames.wait()
+	}
 }
 
 // newProgress builds the mpb container for one download run, or nil when the
@@ -176,7 +180,8 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 	bar, err := p.Add(0,
 		mpb.BarStyle().Lbound("╢").Filler("█").Tip("█").Padding("░").Rbound("╟").Build(),
 		mpb.BarPriority(priority),
-		mpb.PrependDecorators(decor.Name(barLabel(trackNum, title))),
+		// frames.mark first: it is how a frame is known to have started.
+		mpb.PrependDecorators(d.frames.mark(p), decor.Name(barLabel(trackNum, title))),
 		mpb.AppendDecorators(
 			decor.Counters(decor.SizeB1024(0), " % .1f / % .1f "),
 			decor.EwmaSpeed(decor.SizeB1024(0), "% .1f MiB/s", 30),
@@ -241,6 +246,7 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 		retryDelay: time.Second,
 		pace:       newPacer(opts.Delay),
 	}
+	dl.frames.out = os.Stdout
 	if !opts.NoDB && opts.DBPath != "" {
 		db, err := openDB(opts.DBPath)
 		if err != nil {

@@ -48,6 +48,7 @@ internal/downloader/
   track.go           one track: prepareTrack/fetchTrack, finalTrackPath, downloadAndTag, fileURL
   transfer.go        downloadWithProgress: retries, resume via Range, stall timeout
   pace.go            pacer: --delay, one track at a time with a jittered pause between
+  framesync.go       frameSync: each repaint of the mpb bars held until it is whole
   flaccheck.go       verifyFLAC: frame CRCs, frame numbering and sample count of a download
   flacmd5.go         signFLAC: STREAMINFO's MD5 signature, computed by the flac program
   metadata.go        tag writing for FLAC (Vorbis) and MP3 (ID3v2.3)
@@ -153,6 +154,27 @@ bubbletea with 6 workers. Guarded by `TestTrackHandleReadSendsNothing`.
 - Exceptions: `interactive.go` and `oauth.go` (they have the terminal to themselves). They
   are on the allowlist of `TestNoDirectStdoutWrites`, which scans the package. This rule was
   broken eight times before that test existed.
+
+**The bars are repainted inside "synchronized output" markers** (`frameSync`,
+`framesync.go`). mpb repaints by erasing every bar and writing them all again; a terminal
+that paints in between shows the bars gone for an instant. Seen by the user under WSL,
+2026-12-06; a throwaway program with the same bars flashed without the markers
+(`ESC[?2026h` … `ESC[?2026l`) and not with them. bubbletea never erases first, which is
+why `--tui` did not flash.
+
+- **mpb still writes to `os.Stdout` itself.** A writer of our own that adds the markers
+  (`mpb.WithOutput`) is the obvious way and was tried: mpb then no longer sees a terminal,
+  draws 80 columns wide and stops trimming the bars to the height of the screen.
+- So the frame is bracketed from outside. mpb asks every bar for its row before it writes
+  anything: a decorator on each bar (`frames.mark`, **first in `newBar`'s
+  `PrependDecorators`, and it must be on every bar**) writes the hold when a frame starts.
+  The release follows an empty `p.Write`, which mpb takes in the loop that renders: it
+  returns once the frame is on the terminal.
+- `withBars`' cleanup waits for the last release, so a run does not end with the terminal
+  told to paint nothing. A terminal without the mode ignores both markers.
+- `lyrics` has its own bar and is not covered.
+- Tests: `TestBarFramesAreHeld` reads the bytes real bars send. That the cleanup waits is
+  not covered, and no test has a terminal: the effect was only seen by eye.
 
 Style of the `mpb` bars (reuse it in any new visual feedback):
 - bar `╢█████░░░╟`: `Lbound("╢").Filler("█").Tip("█").Padding("░").Rbound("╟")`
