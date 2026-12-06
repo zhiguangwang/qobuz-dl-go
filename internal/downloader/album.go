@@ -60,7 +60,7 @@ func (d *Downloader) downloadAlbum(ctx context.Context, albumID, baseDir string)
 	// An album that ends without a download — skipped, metadata only, every
 	// track on disk — still asked for album/get, and the next one waits for
 	// that. After a track it changes nothing: the pause is already running.
-	if err := d.pace.pause(ctx); err != nil {
+	if err := d.pace.pause(ctx, ""); err != nil {
 		return err
 	}
 	defer d.pace.mark()
@@ -533,7 +533,7 @@ func (d *Downloader) resolveLinks(ctx context.Context, jobs []trackJob, asked ur
 	for i, j := range jobs {
 		// With a delay set, this is where the track before has to be over
 		// and the pause after it spent: the link is asked for after both.
-		if d.pace.start(ctx) != nil {
+		if d.pace.start(ctx, j.trackID) != nil {
 			return
 		}
 		info, err := asked.fileURL(ctx, d, j.trackID)

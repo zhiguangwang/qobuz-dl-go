@@ -720,14 +720,25 @@ here was measured against it. It is off by default.
   out, so an artist whose albums are all skipped does not send one `album/get` after
   another. After a track that mark changes nothing: a second `mark` replaces the first.
 - The flag is `-1` when not given: `--delay 0` turns off a `delay` set in `config.ini`.
-- Nothing is shown during a pause; the run says once, before it starts, what it will do.
+- **A pause is counted down** (`waiting 4s`, whole seconds rounded up), or the run looks
+  hung. The run also says once, before it starts, what it will do.
+  - Bars: `pause` and `start` take the id of the track that waits, and its bar asks
+    `pace.remaining` on every repaint; it shows the countdown where its figures go
+    (`hiddenWhile`: mpb's `OnPredicate` asks once, when the bar is built). Only an
+    album's tracks have a bar before their turn. **Between albums and between loose
+    tracks the CLI shows nothing**: no bar is there yet to say it.
+  - TUI: `pacer.onWait` sends `ui.MsgWaiting{Until}` and the footer counts down, for
+    every wait. Nothing is active during one, so the message itself keeps the ticks going.
+  - A dry run shows nothing: its plan is the output.
 - **Not covered by the pause**: the pages of an artist, label or playlist, the searches
   of `lucky` and `fun`, login. A csv's search goes out after its entry's `start`, so it
   is spaced like the rest.
 - Tests: `TestIntegration_DelayBetweenTracks` asserts the order of requests and pauses
   for each flow, with the pacer's `sleep` replaced so it does not wait;
-  `TestIntegration_DelayStopsOnCancel`, `TestJitterDelay`. The flag and the config key
-  are not covered, nor a real wait.
+  `TestIntegration_DelayStopsOnCancel`, `TestJitterDelay`. The countdown:
+  `TestIntegration_WaitNamesTheTrackWaiting`, `TestBarCountsTheWaitDown` (real bars),
+  `TestFooterCountsTheWaitDown`. The flag and the config key are not covered, nor a
+  real wait, nor that the downloader sends `MsgWaiting`.
 
 ### Authentication and config
 

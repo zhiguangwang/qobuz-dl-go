@@ -650,6 +650,8 @@ With a delay of N seconds, tracks are downloaded one at a time, and after each
 one qobuz-dl waits before asking Qobuz for the next. Each wait is picked at
 random between half of N and one and a half times N (2.5 to 7.5 seconds for
 `delay = 5`), so it averages N. `workers` is ignored while a delay is set.
+During a wait the next track's bar counts it down (`waiting 4s`), and so does
+the footer of the full-screen view.
 
 `--delay N` sets it for one run, and `--delay 0` turns off the one in the
 config file. `--dry-run` keeps the waits too: it downloads nothing, but it

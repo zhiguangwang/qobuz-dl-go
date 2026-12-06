@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -95,5 +96,40 @@ func TestOneTickChain(t *testing.T) {
 	m, _ = m.Update(MsgDone{ID: "a"})
 	if _, cmd = m.Update(MsgSetTotal{ID: "b", Total: 10}); cmd != nil {
 		t.Error("second track started another tick chain while one was pending")
+	}
+}
+
+// TestFooterCountsTheWaitDown: the pause of --delay shows in the footer, in
+// whole seconds rounded up, in the language set; it keeps the ticks going
+// though no track is active, and is gone when it is over.
+func TestFooterCountsTheWaitDown(t *testing.T) {
+	t.Cleanup(func() { SetLang("") })
+	var m tea.Model = NewModel()
+	m, cmd := m.Update(MsgWaiting{Until: time.Now().Add(4500 * time.Millisecond)})
+	if cmd == nil {
+		t.Fatal("a wait with no active track must start ticking, or the countdown stands still")
+	}
+	if got := m.View(); !strings.Contains(got, "waiting 5s") {
+		t.Errorf("footer does not say \"waiting 5s\":\n%s", got)
+	}
+	SetLang("es")
+	if got := m.View(); !strings.Contains(got, "esperando 5s") {
+		t.Errorf("footer does not say \"esperando 5s\" in Spanish:\n%s", got)
+	}
+	SetLang("")
+
+	m, cmd = m.Update(msgTick(time.Now().Add(3 * time.Second)))
+	if cmd == nil {
+		t.Error("the ticks stopped while the wait was still on")
+	}
+	if got := m.View(); !strings.Contains(got, "waiting 2s") {
+		t.Errorf("3 s later the footer does not say \"waiting 2s\":\n%s", got)
+	}
+	m, cmd = m.Update(msgTick(time.Now().Add(5 * time.Second)))
+	if cmd != nil {
+		t.Error("the ticks go on after the wait, with no track active")
+	}
+	if got := m.View(); strings.Contains(got, "waiting") {
+		t.Errorf("the wait is over and the footer still shows it:\n%s", got)
 	}
 }

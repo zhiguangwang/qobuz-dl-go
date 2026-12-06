@@ -174,6 +174,7 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 		})
 		return h
 	}
+	waiting := func() bool { return d.pace.remaining(trackID) > 0 }
 	// Add, not New: New panics once the container is done, and it is done as
 	// soon as ctx is cancelled. A Ctrl+C while the cover was downloading —
 	// which is not an error here — crashed the program on the first bar.
@@ -182,9 +183,18 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 		mpb.BarPriority(priority),
 		// frames.mark first: it is how a frame is known to have started.
 		mpb.PrependDecorators(d.frames.mark(p), decor.Name(barLabel(trackNum, title))),
+		// With a delay set, the bar of the track whose turn is next counts
+		// the wait down where its figures will be: all zeros until then.
 		mpb.AppendDecorators(
-			decor.Counters(decor.SizeB1024(0), " % .1f / % .1f "),
-			decor.EwmaSpeed(decor.SizeB1024(0), "% .1f", 30),
+			decor.Any(func(decor.Statistics) string {
+				left := d.pace.remaining(trackID)
+				if left <= 0 {
+					return ""
+				}
+				return fmt.Sprintf(" \033[90mwaiting %ds\033[0m", countdown(left))
+			}),
+			hiddenWhile{decor.Counters(decor.SizeB1024(0), " % .1f / % .1f "), waiting},
+			hiddenWhile{decor.EwmaSpeed(decor.SizeB1024(0), "% .1f", 30), waiting},
 			decor.OnComplete(decor.Name(""), " \033[32m✓\033[0m"),
 		),
 	)
@@ -193,6 +203,23 @@ func (d *Downloader) newBar(p *mpb.Progress, priority, trackNum int, title, trac
 	}
 	return bar
 }
+
+// hiddenWhile is a decorator that takes no room in the row while hide says
+// so. mpb's own OnPredicate asks its predicate once, when the bar is built.
+type hiddenWhile struct {
+	decor.Decorator
+	hide func() bool
+}
+
+func (h hiddenWhile) Decor(s decor.Statistics) (string, int) {
+	if h.hide() {
+		return "", 0
+	}
+	return h.Decorator.Decor(s)
+}
+
+// Unwrap lets mpb reach the decorator inside: the speed one is fed through it.
+func (h hiddenWhile) Unwrap() decor.Decorator { return h.Decorator }
 
 // nopBar is the bar of a track when the container no longer takes any: the
 // run is stopping, and nothing is drawn any more.
@@ -247,6 +274,14 @@ func New(client *api.Client, opts Options) (*Downloader, error) {
 		pace:       newPacer(opts.Delay),
 	}
 	dl.frames.out = os.Stdout
+	if dl.pace != nil {
+		// The bars ask the pacer; the TUI has to be told.
+		dl.pace.onWait = func(until time.Time) {
+			if dl.tui != nil {
+				dl.tui.Send(ui.MsgWaiting{Until: until})
+			}
+		}
+	}
 	if !opts.NoDB && opts.DBPath != "" {
 		db, err := openDB(opts.DBPath)
 		if err != nil {

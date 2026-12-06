@@ -75,3 +75,52 @@ func TestBarFramesAreHeld(t *testing.T) {
 		t.Errorf("a repaint or a row is outside a hold, or a hold is not released:\n%s", got)
 	}
 }
+
+// TestBarCountsTheWaitDown draws two bars while the second waits its turn:
+// its row says so in place of the figures, and the other row is as ever.
+func TestBarCountsTheWaitDown(t *testing.T) {
+	term := &lockedBuffer{}
+	d := &Downloader{pace: newPacer(10 * time.Second)}
+	d.frames.out = term
+	d.pace.who, d.pace.until = "102", time.Now().Add(time.Hour)
+	p := mpb.New(mpb.WithOutput(term), mpb.WithAutoRefresh(), mpb.WithRefreshRate(5*time.Millisecond), mpb.WithWidth(120))
+	restore := d.withBars(p)
+	bars := []ProgressBar{d.newBar(p, 0, 1, "Uno", "101"), d.newBar(p, 1, 2, "Dos", "102")}
+	bars[0].SetTotal(100, false)
+	bars[0].IncrBy(10)
+	time.Sleep(50 * time.Millisecond)
+
+	// The wait is over: the figures are back.
+	d.pace.mu.Lock()
+	d.pace.who, d.pace.until = "", time.Time{}
+	d.pace.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	for _, b := range bars {
+		b.SetTotal(100, true)
+	}
+	p.Wait()
+	restore()
+
+	rows := map[string][]string{} // title → its row in every frame
+	for _, line := range strings.Split(term.b.String(), "\n") {
+		for _, title := range []string{"Uno", "Dos"} {
+			if strings.Contains(line, title) {
+				rows[title] = append(rows[title], line)
+			}
+		}
+	}
+	if len(rows["Dos"]) < 4 {
+		t.Fatalf("only %d frames drawn", len(rows["Dos"]))
+	}
+	if first := rows["Dos"][0]; !strings.Contains(first, "waiting 3600s") || strings.Contains(first, " / ") {
+		t.Errorf("the waiting track's row should count down in place of its figures:\n%q", first)
+	}
+	if last := rows["Dos"][len(rows["Dos"])-1]; strings.Contains(last, "waiting") || !strings.Contains(last, " / ") {
+		t.Errorf("after the wait the row should show its figures again:\n%q", last)
+	}
+	for _, row := range rows["Uno"] {
+		if strings.Contains(row, "waiting") || !strings.Contains(row, " / ") {
+			t.Fatalf("a track that is not waiting says it is, or lost its figures:\n%q", row)
+		}
+	}
+}

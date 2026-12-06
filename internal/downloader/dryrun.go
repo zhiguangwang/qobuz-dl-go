@@ -164,7 +164,7 @@ func (d *Downloader) planAlbumTracks(ctx context.Context, rawItems []interface{}
 
 		// Nothing is downloaded, but every link is asked for: a dry run
 		// keeps the pause between tracks.
-		if d.pace.pause(ctx) != nil {
+		if d.pace.pause(ctx, "") != nil {
 			return
 		}
 		info, err := asked.fileURL(ctx, d, trackID)

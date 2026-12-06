@@ -18,7 +18,7 @@ import (
 
 // downloadTrackByID downloads one track on its own, into its album's folder.
 func (d *Downloader) downloadTrackByID(ctx context.Context, trackID, baseDir string) error {
-	if err := d.pace.pause(ctx); err != nil {
+	if err := d.pace.pause(ctx, ""); err != nil {
 		return err
 	}
 	defer d.pace.mark()

@@ -183,3 +183,39 @@ func TestJitterDelay(t *testing.T) {
 		t.Errorf("10000 draws never reached both ends of the range (low %v, high %v)", low, high)
 	}
 }
+
+// TestIntegration_WaitNamesTheTrackWaiting: during each pause of an album
+// the pacer says which track is waiting, and it is the one whose link is
+// asked for next. That is what puts the countdown on the right bar.
+func TestIntegration_WaitNamesTheTrackWaiting(t *testing.T) {
+	q := newFakeQobuz(t, benchTracks(3))
+	d, dir := newTestDownloader(t, q, func(o *Options) { o.Delay = 10 * time.Second; o.NoCover = true })
+	var waiting []string
+	d.pace.sleep = func(ctx context.Context, _ time.Duration) error {
+		for _, id := range []string{"101", "102", "103", ""} {
+			if d.pace.remaining(id) > 0 {
+				waiting = append(waiting, id)
+			}
+		}
+		return nil
+	}
+	if err := d.downloadAlbum(context.Background(), "alb1", dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(waiting, ","); got != "102,103" {
+		t.Errorf("tracks waiting during the pauses = %q, want 102,103", got)
+	}
+	if left := d.pace.remaining("103"); left != 0 {
+		t.Errorf("after the run track 103 still waits %v", left)
+	}
+}
+
+func TestCountdown(t *testing.T) {
+	for left, want := range map[time.Duration]int{
+		1: 1, time.Second: 1, time.Second + 1: 2, 4500 * time.Millisecond: 5, 0: 0,
+	} {
+		if got := countdown(left); got != want {
+			t.Errorf("countdown(%v) = %d, want %d", left, got, want)
+		}
+	}
+}

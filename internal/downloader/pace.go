@@ -26,6 +26,14 @@ type pacer struct {
 	mu   sync.Mutex
 	next time.Time // nothing new is asked of Qobuz before it
 
+	// The wait going on, for the countdown: the track it is for ("" when
+	// it is not one track's: between albums, a loose track) and its end.
+	// until is zero when nothing waits.
+	who   string
+	until time.Time
+	// onWait, when set, is told of every wait as it starts.
+	onWait func(until time.Time)
+
 	// Replaced by tests: the wait itself, and how long it is.
 	sleep  func(ctx context.Context, d time.Duration) error
 	jitter func(delay time.Duration) time.Duration
@@ -62,18 +70,52 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // pause waits out what is left of the pause after the last mark. It is the
 // whole of the pacing where things already go one at a time: between
 // albums, and between the tracks of a dry run.
-func (p *pacer) pause(ctx context.Context) error {
+//
+// who is the id of the track that waits, for its bar to say so; "" when no
+// bar is there to say it.
+func (p *pacer) pause(ctx context.Context, who string) error {
 	if p == nil {
 		return nil
 	}
 	p.mu.Lock()
-	wait := time.Until(p.next)
+	until := p.next
+	wait := time.Until(until)
 	p.next = time.Time{} // spent: it is waited out once, here
+	if wait > 0 {
+		p.who, p.until = who, until
+	}
 	p.mu.Unlock()
 	if wait <= 0 {
 		return ctx.Err()
 	}
-	return p.sleep(ctx, wait)
+	if p.onWait != nil {
+		p.onWait(until)
+	}
+	err := p.sleep(ctx, wait)
+	p.mu.Lock()
+	p.who, p.until = "", time.Time{}
+	p.mu.Unlock()
+	return err
+}
+
+// remaining is how long the track who still has to wait, zero when it is
+// not the one waiting. The bars ask on every repaint.
+func (p *pacer) remaining(who string) time.Duration {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.until.IsZero() || p.who != who {
+		return 0
+	}
+	return max(0, time.Until(p.until))
+}
+
+// countdown is how a wait is shown: in whole seconds, rounded up, so that
+// it never says 0 while there is still some of it left.
+func countdown(left time.Duration) int {
+	return int((left + time.Second - 1) / time.Second)
 }
 
 // mark starts a pause: something was just asked of Qobuz, or a download
@@ -91,7 +133,7 @@ func (p *pacer) mark() {
 // It waits for the track before it to be done with, then for the pause. On
 // an error the slot is not held. Every start that succeeds is paired with
 // one finish or one release, or the next track waits for ever.
-func (p *pacer) start(ctx context.Context) error {
+func (p *pacer) start(ctx context.Context, who string) error {
 	if p == nil {
 		return nil
 	}
@@ -100,7 +142,7 @@ func (p *pacer) start(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if err := p.pause(ctx); err != nil {
+	if err := p.pause(ctx, who); err != nil {
 		<-p.slot
 		return err
 	}

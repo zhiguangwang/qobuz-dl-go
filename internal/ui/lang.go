@@ -101,6 +101,7 @@ var es = map[string]string{
 	"%d done":          "%d completadas",
 	"%d failed":        "%d errores",
 	"%d active":        "%d activas",
+	"waiting %ds":      "esperando %ds",
 	"Ctrl+C to cancel": "Ctrl+C cancelar",
 
 	// picker

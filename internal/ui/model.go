@@ -45,6 +45,12 @@ type MsgAlbum struct {
 	Tracks int
 }
 
+// MsgWaiting says the run is pausing until Until before it asks for the next
+// track (the --delay option). The footer counts it down.
+type MsgWaiting struct {
+	Until time.Time
+}
+
 type msgTick time.Time
 
 // ── track state ───────────────────────────────────────────────────────────────
@@ -87,7 +93,11 @@ type Model struct {
 	width       int
 	height      int  // rows available to View; 0 = unknown, render everything
 	shimmer     int  // 0–19, cycles every tick to animate active bars
-	ticking     bool // true while at least one track is active
+	ticking     bool // true while at least one track is active, or a wait is on
+	// The wait between two tracks, if one is on: its end, and the time of
+	// the last tick to count down from. View reads no clock of its own.
+	waitUntil time.Time
+	now       time.Time
 }
 
 func NewModel() Model {
@@ -150,6 +160,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tickCmd()
 		}
 
+	case MsgWaiting:
+		// Nothing is active during a wait, so nothing would tick: the
+		// countdown has to keep the ticks going itself.
+		m.waitUntil, m.now = msg.Until, time.Now()
+		if !m.ticking {
+			m.ticking = true
+			return m, tickCmd()
+		}
+
 	case MsgDone:
 		if i, ok := m.index[msg.ID]; ok {
 			e := &m.tracks[i]
@@ -185,6 +204,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Poll atomic counters — zero channel pressure on the download hot path.
 		m.shimmer = (m.shimmer + 1) % 20
 		now := time.Time(msg)
+		m.now = now
 		for i := range m.tracks {
 			e := &m.tracks[i]
 			if e.state != stateActive || e.counter == nil {
@@ -204,7 +224,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				e.lastSpeed = now
 			}
 		}
-		if m.hasActive() {
+		if m.hasActive() || now.Before(m.waitUntil) {
 			return m, tickCmd()
 		}
 		m.ticking = false
@@ -439,6 +459,10 @@ func (m Model) viewFooter() string {
 	}
 	if active > 0 {
 		parts = append(parts, sBlue.Render(fmt.Sprintf(T("%d active"), active)))
+	}
+	if left := m.waitUntil.Sub(m.now); left > 0 {
+		// Whole seconds, rounded up: never "0s" with some of it left.
+		parts = append(parts, sDim.Render(fmt.Sprintf(T("waiting %ds"), int((left+time.Second-1)/time.Second))))
 	}
 	parts = append(parts, sDim.Render(T("Ctrl+C to cancel")))
 	return "  " + strings.Join(parts, sDim.Render("  ·  "))

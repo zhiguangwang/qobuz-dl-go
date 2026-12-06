@@ -66,7 +66,7 @@ func (d *Downloader) downloadTrackBatch(ctx context.Context, n int, idAt func(ct
 			// With a delay set: the entry before is over, and so is the
 			// pause after it. The worker finishes an entry handed to it;
 			// one that ends here is finished here.
-			if d.pace.start(ctx) != nil {
+			if d.pace.start(ctx, "") != nil {
 				return
 			}
 			id, err := idAt(ctx, i)
