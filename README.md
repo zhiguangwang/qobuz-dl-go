@@ -660,6 +660,46 @@ asks Qobuz about every track.
 This lowers how fast a run goes. Nobody outside Qobuz knows what makes it
 block an account, so it is a precaution, not a guarantee.
 
+### How much you have asked of Qobuz
+
+Before it downloads a track, qobuz-dl asks Qobuz for a link to it. Those
+requests are the best guess at what Qobuz counts against an account, so
+qobuz-dl writes each one down, with its time, in `usage.log` next to
+`config.ini`. See the totals with:
+
+```bash
+./qobuz-dl usage
+```
+
+```
+                requests    tracks
+Last hour             14        14
+Last 24 hours        212       198
+Last 7 days         1034       990
+Last 30 days        1034       990
+All recorded        1034       990   since 2026-12-06
+```
+
+"Requests" can be more than "tracks": a track that is not available at the
+quality you asked for is asked for again at a lower one, and a link that
+expires is asked for again.
+
+Worth knowing:
+
+- **A track you already have costs nothing.** Running the same album,
+  playlist or CSV again asks Qobuz for no link for the tracks that are
+  already downloaded. (The first run after updating to this version still
+  asks once for each, to learn where they are.) With `--no-db`, every track
+  costs a request again.
+- **`--dry-run` counts.** It downloads nothing, but it asks for a link per
+  track to know the format, and Qobuz sees those requests like any other.
+  The ledger is the one file a dry run writes.
+- **So does logging in**: each run checks its credentials with one such
+  request.
+- `--purge` does not delete the ledger. To start it over, delete `usage.log`.
+- It only knows what this program asked on this computer: not the web
+  player, the apps, or another machine.
+
 ---
 
 ## All options
@@ -707,6 +747,7 @@ They can go before the command, after it or after its arguments (see
 | `fun` | Line-based interactive search-and-download mode |
 | `csv <file>` | Download a playlist exported from TuneMyMusic |
 | `lyrics [folder]` | Fetch `.lrc` lyrics for a music library |
+| `usage` | Show how many tracks were asked of Qobuz lately (see [How much you have asked of Qobuz](#how-much-you-have-asked-of-qobuz)) |
 | `oauth [url\|code]` | Log in |
 
 ---

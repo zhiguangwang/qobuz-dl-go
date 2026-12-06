@@ -22,6 +22,7 @@ gofmt -l .                             # must print nothing
 ./qobuz-dl --flac-md5 always dl <URL>  # refuse to run unless flac can sign the files
 ./qobuz-dl --delay 5 dl <URL>          # one track at a time, 2.5 to 7.5 s between tracks
 ./qobuz-dl --debug http.log dl <URL>   # log every request and JSON response to a file
+./qobuz-dl usage                       # track requests of the last hour, day, week, month
 ./qobuz-dl fun                         # interactive REPL
 ./qobuz-dl tui                         # the whole program in full screen
 ./qobuz-dl lyrics [path]               # .lrc files for an existing library
@@ -62,6 +63,7 @@ internal/downloader/
   dryrun.go          --dry-run: dryPlan, makeDir, planTrack, planExtra, finishDryRun
   helpers.go         M3U, sanitize, safeJoin, validateFormats, limitNameBytes
 internal/httplog/    --debug: logging http.RoundTripper, redaction
+internal/ledger/     usage.log: one line per track/getFileUrl request, and the counts over it
 internal/lyrics/     FLAC/MP3 tag reading + LRCLIB client + orchestrator
 internal/ui/         bubbletea TUI
   backend.go         Backend interface (breaks the import cycle)
@@ -263,7 +265,8 @@ Symptom: lists 12, downloads 1, no error. Therefore:
 `Options.DryRun` makes every lookup the real run makes (metadata and `track/getFileUrl`,
 which is what decides format, folder and extension) and prints the plan as `[dry-run]`
 lines instead of downloading. **It writes nothing**: no audio, no extras, no folders, not
-the download directory, not the DB.
+the download directory, not the DB. The one exception is the usage ledger, in the config
+directory: its requests are made, and counted (see "The usage ledger").
 
 - The branches sit where the real run touches the disk or starts downloading: `makeDir`
   (use it instead of `os.MkdirAll` for anything a download creates), `downloadExtra`,
@@ -733,6 +736,37 @@ So the DB records what the link said (`db.go`; lines are appended, the last one 
 - Tests: `TestIntegration_LooseTrackOnDiskAsksNothing`,
   `TestIntegration_AlbumOnDiskAsksForNoLink`, `TestDownloadDBLines`, the "again" cases
   of `TestIntegration_DelayBetweenTracks`. **Not measured**: a real library.
+
+### The usage ledger (`usage.log`, `qobuz-dl usage`)
+
+Asked for by the user, 2026-12-06: know how much a run asks of Qobuz, and later cap it.
+**What Qobuz counts is a guess**: the audio comes from a CDN that is sent no credentials,
+so the guess is the `track/getFileUrl` requests of an account. **Only their number**: a
+listener who skips through long tracks is granted hours of audio in minutes, so a
+track's length says nothing (pointed out by the user), and the ledger does not hold it.
+
+- **One line per request sent**, `<RFC 3339 time, UTC> TAB <track id> TAB <format_id>`,
+  appended to `usage.log` in the config directory, mode 0600. Whatever the answer:
+  Qobuz saw the request. The track id is there to tell 300 requests for 300 tracks
+  from 300 for 100 with fallbacks.
+- **Counted in the client, not in the downloader**: `api.Client.OnFileURL` is called by
+  `GetTrackURL` as the request goes out, so the fallbacks, the renewed links, the dry
+  run, `meta` and **the secret check of `CfgSetup`** are all in, and a new caller cannot
+  be forgotten. Not when the client has latched on a block: nothing is sent then.
+  `initDownloader` opens the ledger and sets the hook before the first request.
+- **A dry run writes it.** It is the one exception to "writes nothing" (decided by the
+  user, 2026-12-06): the requests are made, and it is the config directory's file, not
+  the download directory's.
+- **A failure to write does not stop a download**: `Ledger.Err` keeps the first one and
+  `endRun` says so once the bars are down (`warnLedger`). Nothing may be printed before.
+- `qobuz-dl usage` reads the file and nothing else: no config, no login. `--purge`
+  leaves it.
+- Never pruned: about 25 bytes a request. Two runs at once append whole lines
+  (`O_APPEND`); each counts the other's requests only as of its own start.
+- Tests: `TestLedger`, `TestReadSkipsWhatItCannotRead`, `TestRecordFailureIsKept`,
+  `TestRecordFromSeveralGoroutines`, `TestCountAndReport`, `TestOnFileURL`,
+  `TestIntegration_EveryLinkIsToldToTheClientHook`, `TestUsageCommand`. **Not covered**:
+  that `initDownloader` sets the hook (it logs in to the real API), and `warnLedger`.
 
 ### Delay between tracks (`--delay N`, `delay` in `config.ini`)
 

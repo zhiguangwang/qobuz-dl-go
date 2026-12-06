@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -587,4 +588,60 @@ func TestUserBlocked_AfterLogin(t *testing.T) {
 	if links != 1 {
 		t.Errorf("track/getFileUrl was requested %d times, want 1: the second secret is not at fault either", links)
 	}
+}
+
+// TestOnFileURL: the hook the usage ledger hangs on is told of every
+// track/getFileUrl request that is sent — whatever the answer, and the
+// secret check of CfgSetup too — and of nothing that is not sent.
+func TestOnFileURL(t *testing.T) {
+	var blocked bool
+	sent := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/track/getFileUrl") {
+			sent++
+		}
+		switch {
+		case blocked:
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(blockedBody))
+		case r.URL.Query().Get("track_id") == "404":
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"status":"error","code":404,"message":"No result"}`))
+		default:
+			json.NewEncoder(w).Encode(map[string]interface{}{"url": "https://cdn/x"})
+		}
+	}))
+	defer srv.Close()
+	c := clientForServer(t, srv)
+	ctx := context.Background()
+
+	var told []string
+	c.OnFileURL = func(trackID string, formatID int) { told = append(told, fmt.Sprintf("%s@%d", trackID, formatID)) }
+	check := func(step string, want ...string) {
+		t.Helper()
+		if strings.Join(told, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: told of %v, want %v", step, told, want)
+		}
+		if sent != len(want) {
+			t.Errorf("%s: %d requests reached the server, the hook was told of %d", step, sent, len(want))
+		}
+	}
+
+	c.GetTrackURL(ctx, "1", 27, "") //nolint:errcheck
+	check("a link", "1@27")
+	c.GetTrackURL(ctx, "404", 6, "") //nolint:errcheck // refused: it was sent all the same
+	check("a link Qobuz refuses", "1@27", "404@6")
+	c.GetTrackURL(ctx, "1", 99, "") //nolint:errcheck // not a quality: never sent
+	check("an invalid quality", "1@27", "404@6")
+	c.Secrets = []string{"s"}
+	if err := c.CfgSetup(ctx); err != nil {
+		t.Fatalf("CfgSetup: %v", err)
+	}
+	check("the secret check", "1@27", "404@6", "5966783@5")
+
+	blocked = true
+	c.GetTrackURL(ctx, "2", 27, "") //nolint:errcheck // this one is sent, and answered USER_BLOCKED
+	check("the request that is told of the block", "1@27", "404@6", "5966783@5", "2@27")
+	c.GetTrackURL(ctx, "3", 27, "") //nolint:errcheck // the client has latched: nothing goes out
+	check("after the block", "1@27", "404@6", "5966783@5", "2@27")
 }

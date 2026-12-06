@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/httplog"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ledger"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ui"
 )
 
@@ -68,6 +71,8 @@ Commands:
   lyrics [path]      Fetch .lrc files from LRCLIB for a music library
                      (skips songs that already have one; path defaults to
                      download_dir, and must already exist)
+  usage              Show how many tracks were asked of Qobuz in the last hour,
+                     day, week and month (needs no login)
 
 Options:
   -r, --reset        Reconfigure credentials (prompts for user_id + token)
@@ -178,7 +183,7 @@ func main() {
 	case "fun":
 		dl := mustDownloader(ctx, flags)
 		dl.Interactive(ctx)
-		exitIfBlocked(dl.Client)
+		endRun(dl)
 	case "tui":
 		runTUI(ctx, flags)
 	case "dl":
@@ -193,6 +198,8 @@ func main() {
 		runOAuth(ctx, cmdArgs)
 	case "lyrics":
 		runLyrics(ctx, cmdArgs, flags.Dir)
+	case "usage":
+		runUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", args[0])
 		fmt.Print(usage)
@@ -261,7 +268,7 @@ func purgeDB() {
 }
 
 // commands are the subcommand names main dispatches on.
-var commands = []string{"dl", "meta", "lucky", "csv", "oauth", "fun", "tui", "lyrics"}
+var commands = []string{"dl", "meta", "lucky", "csv", "oauth", "fun", "tui", "lyrics", "usage"}
 
 // enableDebugLog starts the HTTP debug log at path, replacing what was there.
 // It is written as the requests happen, so it is complete even when the
@@ -311,6 +318,41 @@ func exitIfBlocked(c *api.Client) {
 	if c.Blocked() {
 		fatalBlocked()
 	}
+}
+
+// endRun is what every command that downloads does once its downloads are
+// over, and the bars or the screen with them: it says what could not be
+// said in between, and ends the program if the run was stopped.
+func endRun(dl *downloader.Downloader) {
+	warnLedger()
+	exitIfBlocked(dl.Client)
+}
+
+// usageLedger is the ledger of this run's track requests, opened by
+// initDownloader. Nil until then, and for the commands that ask for none.
+var usageLedger *ledger.Ledger
+
+// ledgerPath is where the ledger is kept: next to the config and the DB.
+func ledgerPath() string { return filepath.Join(config.ConfigDir(), ledger.FileName) }
+
+// warnLedger says, once the run is over, that its requests could not be
+// written down: the next run will count fewer than were made.
+func warnLedger() {
+	if err := usageLedger.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "\033[33mWarning: this run's track requests were not all recorded: %v\033[0m\n", err)
+	}
+}
+
+// runUsage prints how many track/getFileUrl requests the ledger holds for
+// the last hour, day, week and month. It reads a file: no login, no config.
+func runUsage() {
+	path := ledgerPath()
+	entries, err := ledger.Read(path)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	fmt.Printf("Track requests (track/getFileUrl) recorded in %s\n\n", path)
+	ledger.Report(os.Stdout, entries, time.Now())
 }
 
 // fatalBlocked prints the blocked-account notice and exits 1. It is the last
@@ -373,7 +415,7 @@ func runUnderScreen(ctx context.Context, show func() error, quit func(), fn func
 // reported once the screen is down.
 func runDownloads(ctx context.Context, dl *downloader.Downloader, f *cliFlags, urls []string) {
 	err := runDisplay(ctx, dl, f, func(ctx context.Context) error { return dl.DownloadURLs(ctx, urls) })
-	exitIfBlocked(dl.Client)
+	endRun(dl)
 	if err != nil && f.TUI {
 		fmt.Fprintf(os.Stderr, "\033[31m%v\033[0m\n", err)
 	}
@@ -424,7 +466,7 @@ func runCSV(ctx context.Context, args []string, f *cliFlags, failedCSV string) {
 		failed, err = dl.DownloadCSV(ctx, args[0], failedCSV)
 		return err
 	})
-	exitIfBlocked(dl.Client)
+	endRun(dl)
 	if err != nil {
 		fatalf("csv: %v", err)
 	}

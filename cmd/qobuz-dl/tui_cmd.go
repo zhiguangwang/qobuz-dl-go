@@ -53,6 +53,7 @@ func runTUI(ctx context.Context, f *cliFlags) {
 	if _, err := p.Run(); err != nil {
 		fatalf("tui: %v", err)
 	}
+	warnLedger()
 }
 
 // tuiBackend is the one real implementation of ui.Backend. It lives here, not

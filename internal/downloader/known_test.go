@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -329,5 +330,62 @@ func TestDownloadDBLines(t *testing.T) {
 	}
 	if got, _ := again.album("alb3"); got != (albumEntry{"k3", "FLAC", "24", "192"}) {
 		t.Errorf("album alb3 after reopening: %+v", got)
+	}
+}
+
+// TestIntegration_EveryLinkIsToldToTheClientHook: the usage ledger hangs on
+// api.Client.OnFileURL, so it sees a request only if nothing in the
+// downloader asks for a link around the client. Each flow, with a quality
+// fallback and a dry run among them: as many told as reached the server.
+func TestIntegration_EveryLinkIsToldToTheClientHook(t *testing.T) {
+	cases := []struct {
+		name  string
+		tweak func(*Options)
+		setup func(*fakeQobuz)
+		run   func(*Downloader, string) error
+	}{
+		{"album", nil, nil, func(d *Downloader, dir string) error {
+			return d.downloadAlbum(context.Background(), "alb1", dir)
+		}},
+		{"album with a fallback", nil, func(q *fakeQobuz) { q.onlyQuality = 6 }, func(d *Downloader, dir string) error {
+			return d.downloadAlbum(context.Background(), "alb1", dir)
+		}},
+		{"album with an expired link", nil, func(q *fakeQobuz) { q.gone[102] = 1 }, func(d *Downloader, dir string) error {
+			return d.downloadAlbum(context.Background(), "alb1", dir)
+		}},
+		{"playlist", nil, nil, func(d *Downloader, dir string) error {
+			return d.downloadPlaylist(context.Background(), playlistOf(101, 102, 103))
+		}},
+		{"dry run", func(o *Options) { o.DryRun = true }, nil, func(d *Downloader, dir string) error {
+			return d.downloadAlbum(context.Background(), "alb1", dir)
+		}},
+		{"metadata only", func(o *Options) { o.MetaOnly = true }, nil, func(d *Downloader, dir string) error {
+			return d.downloadAlbum(context.Background(), "alb1", dir)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newFakeQobuz(t, threeTracks())
+			if c.setup != nil {
+				c.setup(q)
+			}
+			d, dir := newTestDownloader(t, q, func(o *Options) {
+				o.NoCover, o.NoM3U, o.QualityFallback = true, true, true
+				if c.tweak != nil {
+					c.tweak(o)
+				}
+			})
+			var mu sync.Mutex
+			told := 0
+			d.Client.OnFileURL = func(string, int) { mu.Lock(); told++; mu.Unlock() }
+			captureStdout(t, func() {
+				if err := c.run(d, dir); err != nil {
+					t.Errorf("run: %v", err)
+				}
+			})
+			if sent := q.count("/track/getFileUrl"); told != sent || sent == 0 {
+				t.Errorf("the hook was told of %d requests, %d reached Qobuz", told, sent)
+			}
+		})
 	}
 }

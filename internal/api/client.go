@@ -57,6 +57,12 @@ type Client struct {
 	Secret  string // validated app secret
 	http    *http.Client
 
+	// OnFileURL, when set, is told of every track/getFileUrl request as it
+	// is sent: the track and the format_id asked for. It is how the usage
+	// ledger counts them in one place, the secret check of CfgSetup among
+	// them. Set it before the client is used.
+	OnFileURL func(trackID string, formatID int)
+
 	// blocked is set by the first USER_BLOCKED answer. From then on every
 	// call but a login fails at once, without a request: a run that carries
 	// on past a failure must not keep asking a server that refused the account.
@@ -414,6 +420,10 @@ func (c *Client) GetTrackURL(ctx context.Context, trackID string, fmtID int, sec
 	rawSig := fmt.Sprintf("trackgetFileUrlformat_id%dintentstreamtrack_id%s%s%s",
 		fmtID, trackID, unix, secret)
 	sig := md5hex(rawSig)
+	// Not when the client has latched on a block: nothing is sent then.
+	if c.OnFileURL != nil && !c.blocked.Load() {
+		c.OnFileURL(trackID, fmtID)
+	}
 	return c.doGet(ctx, "track/getFileUrl", url.Values{
 		"request_ts":  {unix},
 		"request_sig": {sig},

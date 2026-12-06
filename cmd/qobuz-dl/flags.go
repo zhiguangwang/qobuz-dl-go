@@ -14,6 +14,7 @@ import (
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/api"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/config"
 	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/downloader"
+	"github.com/zhiguangwang/qobuz-dl-go/v2/internal/ledger"
 )
 
 // Wiring between the CLI surface and the downloader: flag registration,
@@ -171,7 +172,14 @@ func initDownloader(ctx context.Context, f *cliFlags) (*downloader.Downloader, e
 		}
 	}
 
+	// Before the first request: the secret check below is a
+	// track/getFileUrl too, and Qobuz counts it like any other.
+	usageLedger, err = ledger.Open(ledgerPath())
+	if err != nil {
+		return nil, err
+	}
 	client := api.New(cfg.AppID, cfg.Secrets)
+	client.OnFileURL = usageLedger.Record
 
 	if cfg.UserID == "" || cfg.UserAuthToken == "" {
 		return nil, fmt.Errorf("no credentials found — run 'qobuz-dl oauth' to log in, or 'qobuz-dl --reset' to set up manually")

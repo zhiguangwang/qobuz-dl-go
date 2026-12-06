@@ -603,3 +603,66 @@ func TestDebugFlag(t *testing.T) {
 		}
 	})
 }
+
+// TestUsageCommand: usage reads the ledger and nothing else — no config, no
+// login — and counts what falls in each window. --purge deletes the
+// downloads DB and must leave the ledger: it is the account's history, not
+// the library's.
+func TestUsageCommand(t *testing.T) {
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, ".config", "qobuz-dl")
+	usage := func() (string, int) {
+		cmd := exec.Command(binaryPath, "usage")
+		cmd.Env = testEnv(tmp)
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			code = exitErr.ExitCode()
+		}
+		return string(out), code
+	}
+
+	out, code := usage()
+	if code != 0 || !strings.Contains(out, "No track requests recorded yet") {
+		t.Errorf("with no ledger: exit %d, output %q", code, out)
+	}
+	if _, err := os.Stat(cfgDir); !os.IsNotExist(err) {
+		t.Errorf("usage created the config directory (stat: %v): it only reads", err)
+	}
+
+	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
+	body := stamp(48*time.Hour) + "\t101\t27\n" +
+		stamp(2*time.Hour) + "\t102\t27\n" +
+		stamp(2*time.Hour) + "\t102\t7\n" +
+		stamp(time.Minute) + "\t103\t27\n"
+	ledgerFile := filepath.Join(cfgDir, "usage.log")
+	if err := os.WriteFile(ledgerFile, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, code = usage()
+	if code != 0 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{
+		ledgerFile,
+		"Last hour              1         1",
+		"Last 24 hours          3         2",
+		"Last 7 days            4         3",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	purge := exec.Command(binaryPath, "--purge")
+	purge.Env = testEnv(tmp)
+	if out, err := purge.CombinedOutput(); err != nil {
+		t.Fatalf("--purge: %v\n%s", err, out)
+	}
+	if got, err := os.ReadFile(ledgerFile); err != nil || string(got) != body {
+		t.Errorf("--purge touched the ledger: %v", err)
+	}
+}
